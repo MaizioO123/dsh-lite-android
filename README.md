@@ -6,7 +6,7 @@
 
 **简体中文**
 
-在 Android 手机和平板上离线运行 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）：用原生 Kotlin 薄壳把 Ubuntu/Node/DSH 运行时装进 APK，界面直接是官方 Web UI，另外提供一组只读的 Android 设备信息与数据工具。
+在 Android 手机和平板上离线运行 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）：用原生 Kotlin 薄壳把 Ubuntu/Node/DSH 运行时装进 APK，界面直接是官方 Web UI；另提供一组 Android 设备信息 / 数据读取工具，以及可选的手机操控能力（默认关闭，每次动作需在手机上原生确认，敏感界面会被拦截）。
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
@@ -95,7 +95,7 @@
 ┌──────────────────────── Android App (Kotlin) ────────────────────────┐
 │ MainActivity：解压进度 / 错误页 / 重试 → 全屏 WebView 官方 DSH UI     │
 │ DshService（前台服务）：启动/停止 proot，绑定 userdata，写脱敏日志    │
-│ DeviceInfoMcp：原生只读 MCP 服务（127.0.0.1，随机端口 + Bearer token）│
+│ DeviceInfoMcp：原生 MCP 服务（设备信息/手机操控，127.0.0.1 + token）  │
 └──────────────────────────────┬───────────────────────────────────────┘
                                │ PRoot（arm64 / x86_64，免 root）
                     ┌──────────▼──────────┐

@@ -139,7 +139,7 @@ class DeviceInfoMcpServer(
                     .put("protocolVersion", request.optJSONObject("params")?.optString("protocolVersion").orEmpty().ifEmpty { "2025-03-26" })
                     .put("capabilities", JSONObject().put("tools", JSONObject().put("listChanged", false)))
                     .put("serverInfo", JSONObject().put("name", "dsh-lite-device").put("version", appVersion()))
-                    .put("instructions", "只读的 Android 设备信息与数据工具。读取需要用户授权的数据前会检查授权；未授权时工具返回 isError 并说明如何让用户在 DSH Lite 设置页授权。")
+                    .put("instructions", "Android 设备信息/数据读取工具（只读）以及手机操控工具。读取受保护数据前会检查授权；手机操控需要用户开启总开关、每次动作弹窗确认，敏感界面会被拦截。未授权/被拦截时返回 isError 并说明原因。")
                 "ping" -> JSONObject()
                 "tools/list" -> JSONObject().put("tools", JSONArray().apply {
                     tools.forEach { put(it.descriptor()) }

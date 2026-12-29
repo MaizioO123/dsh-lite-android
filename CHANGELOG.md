@@ -8,6 +8,7 @@
 - 新增 `scripts/check_version.py`，校验 Gradle versionName 与 README、docs、CHANGELOG、APK 文件名一致。
 - CI 新增 `version-check`、`unit-test`、`lint` 三个并行 job，`build` 依赖它们全部通过；失败时上传测试 / lint 报告。
 - 新增 `DEVELOPMENT.md`：功能状态、MCP 工具表、权限与安全模型、关键决策、发布检查清单与待办。
+- 更新项目介绍与 MCP 指令文案：不再将整个项目描述为“只读设备信息工具”，改为设备信息/数据读取 + 可选的手机操控（默认关闭、原生确认、敏感界面拦截）。
 
 ## [0.8.0] - 2026-12-29
 
