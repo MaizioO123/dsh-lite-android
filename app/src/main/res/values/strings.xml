@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">DSH Lite</string>
+    <string name="settings_title">DSH Lite 设置</string>
+    <string name="shortcut_settings_short">运行状态</string>
+    <string name="shortcut_settings_long">DSH Lite 运行状态与设置</string>
 </resources>

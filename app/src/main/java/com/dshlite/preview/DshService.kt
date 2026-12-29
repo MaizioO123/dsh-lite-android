@@ -285,6 +285,24 @@ class DshService : Service() {
                       Authorization: Bearer $token
                     failOnStartupError: false
                     toolCallTimeoutMs: 15000
+            # Tool approvals stay enabled while PRoot lacks a usable sandbox.
+            # Keep sandbox mode danger-full-access (set in the launch env) but
+            # restore the ask approval policy for new sessions.
+            - id: approval
+              config:
+                policy: ask
+            - id: permission
+              config:
+                presets:
+                  read-only:
+                    sandbox: read-only
+                    approval: ask
+                  workspace-write:
+                    sandbox: workspace-write
+                    approval: ask
+                  danger-full-access:
+                    sandbox: danger-full-access
+                    approval: ask
         """.trimIndent() + "\n"
         File(rootfs, "etc/dsh-lite/web.patch.yml").writeText(yaml)
     }
@@ -362,12 +380,17 @@ class DshService : Service() {
             this, 1, Intent(this, DshService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val settingsPending = PendingIntent.getActivity(
+            this, 2, Intent(this, SettingsActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("DSH Lite")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openPending)
+            .addAction(android.R.drawable.ic_menu_preferences, "设置", settingsPending)
             .addAction(android.R.drawable.ic_media_pause, "停止", stopPending)
             .build()
     }

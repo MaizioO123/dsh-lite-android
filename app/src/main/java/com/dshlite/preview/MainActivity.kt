@@ -170,6 +170,15 @@ class MainActivity : Activity() {
         }
         buttonRow.addView(logButton)
 
+        val settingsButton = Button(this).apply {
+            text = "应用设置"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
+        }
+        overlay.addView(settingsButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+
         setContentView(root)
     }
 
@@ -259,6 +268,12 @@ class MainActivity : Activity() {
                 progress.visibility = View.VISIBLE
                 buttonRow.visibility = View.GONE
                 statusText.text = "正在启动 DSH 引擎…\n（首次启动会创建配置并加载插件，可能需要一点时间）"
+            }
+            "installing" -> {
+                overlay.visibility = View.VISIBLE
+                progress.visibility = View.VISIBLE
+                buttonRow.visibility = View.GONE
+                statusText.text = EngineState.status.ifEmpty { "正在准备运行时…" }
             }
             "error" -> {
                 overlay.visibility = View.VISIBLE

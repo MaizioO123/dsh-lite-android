@@ -67,7 +67,7 @@
 <body>
 <header>
   <h1>DSH Lite for Android</h1>
-  <div class="ver">v0.2.0</div>
+  <div class="ver">v0.3.0</div>
   <p class="sub">把 <strong>DeepSeek Harness</strong> 装进 Android 手机和平板：离线自带 Ubuntu + Node + DSH 运行时，界面就是官方 Web UI，另加一个只读设备信息工具。</p>
   <div class="badges">
     <span class="badge">DSH 0.4.0-rc.1</span>
@@ -101,6 +101,8 @@
     <li><strong>官方 Web UI</strong>：<code>dsh --profile web</code> 只监听 <code>127.0.0.1</code>，系统 WebView 加载官方界面，会话 / 模型设置 / 登录 / 流式输出都是官方的。</li>
     <li><strong>基础设备信息读取</strong>：原生 Kotlin 起本机 MCP 服务，DSH 通过 <code>@deepseek-ai/dsh-mcp-client</code> 接入，工具名 <code>mcp__device__device_info</code>，可读型号、Android 版本、屏幕、电量、存储、内存、网络、亮屏、开机时长等。</li>
     <li><strong>生命周期</strong>：前台服务常驻通知（打开 / 停止）、启动失败页、查看日志、重试；日志 token 脱敏。</li>
+    <li><strong>工具审批</strong>：沙箱暂缓，但恢复审批策略（<code>ask</code>），新会话的敏感工具调用会在官方 UI 弹出确认卡片。</li>
+    <li><strong>极简设置与运维</strong>：状态与版本、启动 / 停止 / 重启、重建运行时（保留 DSH 数据与 workspace）、查看 / 复制 / 分享日志、电池优化入口。</li>
     <li><strong>返回键适配</strong>：Android 返回键逐层返回（弹窗 / 菜单 → 侧边抽屉 → 右侧面板 → 插件子页 → 全局页面 → 会话），主界面才退回桌面。</li>
     <li><strong>启动页跟随外观</strong>：原生加载 / 解压页与 WebView 底色读取 DSH 的深色 / 浅色 / 跟随系统设置，深色模式下不再白屏刺眼。</li>
     <li><strong>持久化</strong>：运行时、DSH 配置、会话和凭据保存在 App 私有目录；强杀重开不重复解压。</li>
@@ -124,13 +126,13 @@
   <h2>安装</h2>
   <ul>
     <li>到 <a href="https://github.com/MaizioO123/dsh-lite-android/releases">Releases</a> 下载：手机 / 平板选 <code>arm64</code>，x86_64 模拟器选 <code>x86_64</code>。</li>
-    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.2.0-arm64.apk</code>。</li>
+    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.3.0-arm64.apk</code>。</li>
     <li>首次启动等待解压（模拟器约 74 秒，约 1.3 GB，需约 2 GB 可用空间），进入官方 UI 后点 Add API Key 或 Sign in。</li>
   </ul>
 
   <div class="note">
     <strong>使用注意</strong>：核心功能已在 arm64 真机验证（登录、对话、基础系统信息读取、暗色模式）。
-    为绕过 PRoot 下不可用的 bwrap/Landlock，启动时设置了 <code>DSH_PERMISSION_MODE=danger-full-access</code>，<strong>沙箱与工具审批被关闭</strong>。
+    为绕过 PRoot 下不可用的 bwrap/Landlock，启动时设置了 <code>DSH_PERMISSION_MODE=danger-full-access</code>，<strong>沙箱隔离仍关闭，但审批策略已恢复为 ask（新会话生效）</strong>。
     仍为自用项目，更多限制见 GitHub README。
   </div>
 
@@ -145,7 +147,7 @@ bash runtime/install-assets.sh
 
   <h2>路线图</h2>
   <ul>
-    <li>极简设置页、runtime 与 userdata 分离、日志导出、电池优化入口</li>
+    <li>runtime 与 userdata 分离、运行时原子升级</li>
     <li>WebView 文件上传 / 下载选择器、软键盘 / 旋转 / 返回键、手机布局微调</li>
     <li>V2（另行评估）：手机操控（无障碍读屏 / 截图 / 点击 / 输入 / 启动应用），Shizuku / ADB 可选，以及需额外授权的信息读取</li>
   </ul>
