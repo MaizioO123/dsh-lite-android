@@ -1,0 +1,389 @@
+package com.dshlite.preview
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.os.Environment
+import android.os.IBinder
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
+import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+class DshService : Service() {
+    private var process: Process? = null
+    private var mcpServer: DeviceInfoMcpServer? = null
+    @Volatile private var stopping = false
+    @Volatile private var lastUrl: String? = null
+    private val logLock = Any()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopping = true
+            thread(name = "dsh-stop") {
+                stopEngine()
+                EngineState.phase = "stopped"
+                EngineState.status = "已停止"
+                EngineState.url = null
+                stopForeground(true)
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
+
+        val live = process
+        if (live != null && live.isAlive) {
+            EngineState.phase = "running"
+            EngineState.status = "DSH 运行中"
+            EngineState.error = null
+            lastUrl?.let { EngineState.url = it }
+            updateNotification("DSH 运行中 · 点击打开界面")
+            return START_NOT_STICKY
+        }
+
+        stopping = false
+        EngineState.resetForStart()
+        startForeground(NOTIF_ID, buildNotification("正在启动 DSH 引擎…"))
+        thread(name = "dsh-engine") { runEngine() }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        stopping = true
+        val p = process
+        if (p != null && p.isAlive) {
+            stopEngine()
+        }
+        super.onDestroy()
+    }
+
+    private fun runEngine() {
+        val logFile = logFile()
+        try {
+            val rootfs = RuntimeInstaller.rootfsDir(this)
+            if (!RuntimeInstaller.isReady(this)) throw IllegalStateException("运行时尚未准备完成")
+            appendLog(logFile, "==== launch ====")
+            writeResolvConf(rootfs)
+            val mcp = DeviceInfoMcpServer(this) { message -> appendLog(logFile, "mcp: $message") }.start()
+            mcpServer = mcp
+            writeWebPatch(rootfs, mcp.port, mcp.token)
+            appendLog(logFile, "device MCP started on 127.0.0.1:${mcp.port}")
+            val port = pickPort()
+            EngineState.port = port
+            val nativeDir = applicationInfo.nativeLibraryDir
+            val tmp = File(cacheDir, "proot-tmp").apply { mkdirs() }
+            val prootPidFile = File(cacheDir, "proot.pid").apply { delete() }
+            val wrapper = File(cacheDir, "launch-proot.sh").apply {
+                writeText("#!/system/bin/sh\necho \$\$ > \"\$DSH_PROOT_PID_FILE\"\nexec \"\$@\"\n")
+                setExecutable(true)
+            }
+            val guestEnv = listOf(
+                "HOME=/root",
+                "USER=root",
+                "LOGNAME=root",
+                "SHELL=/bin/bash",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "TERM=xterm-256color",
+                "TMPDIR=/tmp",
+                "DSH_HOME=/root/.dsh",
+                "XDG_DATA_DIRS=/usr/local/share:/usr/share:/system",
+                "NODE_OPTIONS=--dns-result-order=ipv4first --import=/opt/dsh-lite/direct/proot-dns.mjs",
+                "DSH_PERMISSION_MODE=danger-full-access",
+            )
+            val argv = ArrayList<String>()
+            argv += "/system/bin/sh"
+            argv += wrapper.absolutePath
+            argv += "$nativeDir/libproot.so"
+            argv += listOf(
+                "--kill-on-exit", "--link2symlink", "--sysvipc", "-L", "-0",
+                "--rootfs=$rootfs", "--cwd=/root",
+                "-b", "/dev",
+                "-b", "/dev/urandom:/dev/random",
+                "-b", "/proc",
+                "-b", "/proc/self/fd:/dev/fd",
+                "-b", "/proc/self/fd/0:/dev/stdin",
+                "-b", "/proc/self/fd/1:/dev/stdout",
+                "-b", "/proc/self/fd/2:/dev/stderr",
+                "-b", "/sys",
+                "-b", "${rootfs.absolutePath}/var/lib/dsh-lite/empty:/sys/fs/selinux",
+                "-b", "${rootfs.absolutePath}/var/lib/dsh-lite/shm:/dev/shm",
+                "-b", "/system",
+                "-b", "/apex",
+                "/usr/bin/env", "-i",
+            )
+            argv.addAll(guestEnv)
+            argv += "/bin/sh"
+            argv += "-c"
+            argv += "echo \$\$ > /tmp/dsh-web.pid; exec /usr/local/bin/dsh web --patch /etc/dsh-lite/web.patch.yml --host 127.0.0.1 --port $port --no-open"
+
+            val pb = ProcessBuilder(argv).directory(filesDir)
+            val env = pb.environment()
+            env.clear()
+            env["PATH"] = "/system/bin:/system/xbin"
+            env["HOME"] = filesDir.absolutePath
+            env["TMPDIR"] = tmp.absolutePath
+            env["ANDROID_ROOT"] = System.getenv("ANDROID_ROOT") ?: "/system"
+            env["ANDROID_DATA"] = System.getenv("ANDROID_DATA") ?: "/data"
+            env["PROOT_LOADER"] = "$nativeDir/libproot-loader.so"
+            env["PROOT_TMP_DIR"] = tmp.absolutePath
+            env["PROOT_L2S_DIR"] = File(rootfs, "root/.l2s").absolutePath
+            env["LD_LIBRARY_PATH"] = nativeDir
+            env["DSH_PROOT_PID_FILE"] = prootPidFile.absolutePath
+            appendLog(logFile, "launching port=$port abi=${RuntimeInstaller.detectAbi()}")
+
+            val p = pb.start()
+            process = p
+            val ready = AtomicBoolean(false)
+            val tokenRegex = Regex("""dsh web: (http://127\.0\.0\.1:(\d+)/)\?token=([A-Za-z0-9_-]+)""")
+
+            val outThread = thread(name = "dsh-stdout") {
+                try {
+                    p.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            appendLog(logFile, "out: ${redact(line)}")
+                            if (!ready.get()) {
+                                val match = tokenRegex.find(line)
+                                if (match != null) {
+                                    ready.set(true)
+                                    val base = match.groupValues[1]
+                                    val parsedPort = match.groupValues[2].toIntOrNull() ?: port
+                                    val token = match.groupValues[3]
+                                    thread(name = "dsh-ready") { waitForPort(parsedPort, base, token, logFile) }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            val errThread = thread(name = "dsh-stderr") {
+                try {
+                    p.errorStream.bufferedReader().useLines { lines ->
+                        lines.forEach { appendLog(logFile, "err: ${redact(it)}") }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            val tokenDeadline = System.currentTimeMillis() + TOKEN_TIMEOUT_MS
+            while (p.isAlive && !ready.get() && System.currentTimeMillis() < tokenDeadline && !stopping) {
+                Thread.sleep(500)
+            }
+            if (!stopping && !ready.get() && p.isAlive) {
+                EngineState.error = "启动超时：5 分钟内未拿到带令牌的入口地址"
+                EngineState.phase = "error"
+                appendLog(logFile, "startup timeout, killing")
+                killProcessTree(p)
+            }
+            val exit = p.waitFor()
+            outThread.join(1500)
+            errThread.join(1500)
+            if (!stopping) {
+                EngineState.phase = "error"
+                EngineState.error = "DSH 引擎已退出 (exit=$exit)"
+                appendLog(logFile, "engine exited code=$exit")
+            }
+        } catch (e: Exception) {
+            EngineState.phase = "error"
+            EngineState.error = "启动失败: ${e.message}"
+            appendLog(logFile, "launch failed: ${e.stackTraceToString()}")
+        } finally {
+            mcpServer?.stop()
+            mcpServer = null
+        }
+    }
+
+    private fun waitForPort(port: Int, base: String, token: String, logFile: File) {
+        val deadline = System.currentTimeMillis() + PORT_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline && !stopping && process?.isAlive == true) {
+            if (canConnect(port)) {
+                lastUrl = "$base?token=$token"
+                EngineState.url = lastUrl
+                EngineState.phase = "running"
+                EngineState.status = "DSH 运行中"
+                EngineState.error = null
+                updateNotification("DSH 运行中 · 点击打开界面")
+                appendLog(logFile, "ready on 127.0.0.1:$port")
+                return
+            }
+            Thread.sleep(250)
+        }
+        if (!stopping) {
+            EngineState.phase = "error"
+            EngineState.error = "端口 $port 未在限定时间内就绪"
+            appendLog(logFile, "port readiness timeout")
+            process?.let { killProcessTree(it) }
+        }
+    }
+
+    private fun killProcessTree(p: Process) {
+        val rootfs = RuntimeInstaller.rootfsDir(this)
+        val pidFile = File(rootfs, "tmp/dsh-web.pid")
+        val nodePid = runCatching { pidFile.readText().trim().toIntOrNull() }.getOrNull()
+        if (nodePid != null) runCatching { Os.kill(nodePid, OsConstants.SIGTERM) }
+        var waited = 0
+        while (p.isAlive && waited < 5000) {
+            Thread.sleep(100)
+            waited += 100
+        }
+        if (p.isAlive) {
+            val prootPid = runCatching { File(cacheDir, "proot.pid").readText().trim().toIntOrNull() }.getOrNull()
+            if (prootPid != null) runCatching { Os.kill(prootPid, OsConstants.SIGQUIT) }
+            waited = 0
+            while (p.isAlive && waited < 2000) {
+                Thread.sleep(100)
+                waited += 100
+            }
+        }
+        if (p.isAlive) runCatching { p.destroyForcibly() }
+        runCatching { pidFile.delete() }
+    }
+
+    private fun stopEngine() {
+        stopping = true
+        val p = process
+        if (p != null && p.isAlive) killProcessTree(p)
+        process = null
+        mcpServer?.stop()
+        mcpServer = null
+        lastUrl = null
+        EngineState.url = null
+    }
+
+    private fun writeWebPatch(rootfs: File, port: Int, token: String) {
+        val yaml = """
+            - insert:
+                - id: mcp-device
+                  name: '@deepseek-ai/dsh-mcp-client'
+                  config:
+                    serverName: device
+                    transport: streamable-http
+                    url: http://127.0.0.1:$port/mcp
+                    headers:
+                      Authorization: Bearer $token
+                    failOnStartupError: false
+                    toolCallTimeoutMs: 15000
+        """.trimIndent() + "\n"
+        File(rootfs, "etc/dsh-lite/web.patch.yml").writeText(yaml)
+    }
+
+    private fun pickPort(): Int {
+        for (candidate in 3080..3110) {
+            try {
+                ServerSocket(candidate, 1, InetAddress.getByName("127.0.0.1")).use { return candidate }
+            } catch (_: Exception) {
+            }
+        }
+        return ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+    }
+
+    private fun canConnect(port: Int): Boolean = try {
+        Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 400); true }
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun writeResolvConf(rootfs: File) {
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return
+            val network = cm.activeNetwork ?: return
+            val dns = cm.getLinkProperties(network)?.dnsServers?.mapNotNull { it.hostAddress }?.distinct() ?: return
+            if (dns.isEmpty()) return
+            val text = dns.take(3).joinToString("\n") { "nameserver $it" } +
+                "\noptions timeout:2 attempts:2\n"
+            File(rootfs, "etc/resolv.conf").writeText(text)
+            appendLog(logFile(), "resolv.conf updated (${dns.size} servers)")
+        } catch (e: Exception) {
+            Log.w(TAG, "resolv.conf update failed", e)
+        }
+    }
+
+    private fun logFile(): File {
+        val dir = File(filesDir, "logs").apply { mkdirs() }
+        return File(dir, "dsh.log")
+    }
+
+    private fun appendLog(file: File, text: String) {
+        val line = "[${SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())}] $text\n"
+        synchronized(logLock) {
+            runCatching {
+                if (file.length() > 4L * 1024 * 1024) {
+                    val tail = file.readText().takeLast(2 * 1024 * 1024)
+                    file.writeText(tail)
+                }
+                file.appendText(line)
+            }
+        }
+    }
+
+    private fun redact(line: String): String =
+        line.replace(Regex("""(?i)(token=)[A-Za-z0-9._~%\-]+"""), "$1***")
+            .replace(Regex("""(?i)(Bearer\s+)[A-Za-z0-9._~%\-]+"""), "$1***")
+
+    private fun createChannel() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(CHANNEL_ID, "DSH Lite 引擎", NotificationManager.IMPORTANCE_LOW)
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val openPending = PendingIntent.getActivity(
+            this, 0, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopPending = PendingIntent.getService(
+            this, 1, Intent(this, DshService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("DSH Lite Preview")
+            .setContentText(text)
+            .setOngoing(true)
+            .setContentIntent(openPending)
+            .addAction(android.R.drawable.ic_media_pause, "停止", stopPending)
+            .build()
+    }
+
+    private fun updateNotification(text: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID, buildNotification(text))
+    }
+
+    companion object {
+        const val ACTION_START = "com.dshlite.preview.action.START"
+        const val ACTION_STOP = "com.dshlite.preview.action.STOP"
+        private const val CHANNEL_ID = "dsh_engine"
+        private const val NOTIF_ID = 1
+        private const val TAG = "DshService"
+        private const val TOKEN_TIMEOUT_MS = 300_000L
+        private const val PORT_TIMEOUT_MS = 120_000L
+    }
+}

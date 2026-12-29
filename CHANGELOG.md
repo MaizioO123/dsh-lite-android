@@ -1,0 +1,25 @@
+# 更新日志
+
+## [0.1.0-preview] - 2026-12-29
+
+> 最早预览版：内置运行时 + 官方 DSH Web UI + 只读设备信息工具。
+
+### 新增
+- Kotlin Android 薄壳：首次解压内置 rootfs，前台服务启动/停止 PRoot，WebView 加载 `dsh --profile web` 官方 UI。
+- 运行时：Ubuntu Base 24.04.5 + Node 24.22.3 + `@deepseek-ai/dsh@0.4.0-rc.1` + Termux PRoot 5.1.107.106（arm64-v8a / x86_64）。
+- 只读设备信息 MCP 服务（原生 `127.0.0.1` HTTP + Bearer token），DSH 侧通过 `@deepseek-ai/dsh-mcp-client` 配置接入，工具名 `mcp__device__device_info`。
+- 启动失败页、查看日志、重试、前台服务通知；日志中的 `token=` / Bearer 脱敏。
+- `runtime/build-runtime.sh` 与 `runtime/install-assets.sh`，可在 x86_64 Linux/WSL 上重建运行时。
+- GitHub Actions 工作流：重建运行时并编译两个 ABI 的 debug APK。
+
+### 验证（Android 15 x86_64 模拟器）
+- APK 安装成功；首次解压 58,645 个条目约 74 秒，随后 DSH 约 8 秒就绪。
+- 官方 Web UI 在 WebView 中加载出 Preview Notice 与 Get started 页面。
+- DSH MCP 客户端完成 `initialize`、`notifications/initialized`、`tools/list`；`tools/call device_info` 返回模拟器信息。
+- 强杀 App 后无 proot/node 残留；重新打开约 7–8 秒就绪且不重复解压。
+
+### 已知限制
+- arm64 真机未实测；没有 API Key，真实聊天流式回复/审批/会话持久化未实测。
+- DeepSeek 账号登录只验证到唤起系统浏览器，完整 OAuth 回调未验证。
+- 预览版使用 `DSH_PERMISSION_MODE=danger-full-access`，沙箱隔离与工具审批关闭。
+- 尚未实现设置页、runtime/userdata 分离、文件上传/下载选择器、移动端布局微调、权限引导。

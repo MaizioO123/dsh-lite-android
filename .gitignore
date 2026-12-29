@@ -1,0 +1,28 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.cxx/
+captures/
+
+# Signing material — never commit
+app/*.jks
+app/*.keystore
+app/keystore.properties
+*.pem
+
+# Generated runtime (large; rebuild with runtime/build-runtime.sh)
+runtime-out/
+app/src/x64/assets/runtime/
+app/src/x64/jniLibs/
+app/src/arm64/assets/runtime/
+app/src/arm64/jniLibs/
+
+# Misc
+__pycache__/
+*.pyc
+.DS_Store

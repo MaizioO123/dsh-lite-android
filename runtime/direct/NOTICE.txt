@@ -1,0 +1,4 @@
+dns.mjs and proot-dns.mjs are copied from DSH Go
+(https://github.com/ccch1mneyyy/dsh-go, runtime/direct/), licensed under AGPL-3.0.
+They are used only as a Node.js preload under PRoot to replace glibc DNS lookup
+with per-family resolution through the guest resolv.conf.
