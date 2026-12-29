@@ -12,6 +12,8 @@
 
 > 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.8.0**。
 
+开发记录（功能状态、权限与安全模型、设计决策、发版检查清单、待办）：[DEVELOPMENT.md](DEVELOPMENT.md)。
+
 ## 截图
 
 | 官方 UI 的 Preview Notice | 官方 UI 的登录 / API Key 引导页 |

@@ -7,6 +7,7 @@
 - 开启 Android Lint 的 `abortOnError = true`（`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用）；修复/标注 5 个 lint 错误，当前 0 errors / 27 warnings。
 - 新增 `scripts/check_version.py`，校验 Gradle versionName 与 README、docs、CHANGELOG、APK 文件名一致。
 - CI 新增 `version-check`、`unit-test`、`lint` 三个并行 job，`build` 依赖它们全部通过；失败时上传测试 / lint 报告。
+- 新增 `DEVELOPMENT.md`：功能状态、MCP 工具表、权限与安全模型、关键决策、发布检查清单与待办。
 
 ## [0.8.0] - 2026-12-29
 

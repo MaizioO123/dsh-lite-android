@@ -1,0 +1,188 @@
+# DSH Lite for Android — 开发记录
+
+> 最后更新：2026-12-29。当前已发布版本 **0.8.0**；`main` 上还有未发版的工程改动（单元测试 / lint / 版本一致性检查）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
+
+## 1. 项目定位与硬约束
+
+- 用原生 Kotlin 薄壳运行内置 Ubuntu + Node + DeepSeek Harness（DSH），界面是官方 Web UI，不重写聊天 UI。
+- 包名固定为 `com.dshlite.preview`（内部标识），用于覆盖升级保留数据；应用显示名 **DSH Lite**。
+- `minSdk = 26`、`compileSdk = 36`、**`targetSdk = 28`**。
+  - targetSdk 28 是有意选择：Android 10（API 29+）的 W^X 限制会禁止执行 App 私有目录（`filesDir`）里的文件，而 PRoot 的整套 guest 二进制（node / bash 等）都解压在 `files/runtime/rootfs`。
+  - 若以后必须升级 targetSdk，需要更换运行时架构（例如拆出低 targetSdk 的辅助包），不能只改清单。
+  - 因 targetSdk 28，已安装应用列表不需要 `QUERY_ALL_PACKAGES`；相册权限使用 `READ_EXTERNAL_STORAGE`（旧存储模型）。
+- 仅自用、侧载分发；不面向 Google Play。卸载 App 会清空运行时与用户数据。
+
+## 2. 运行时与用户数据
+
+- 运行时：`files/runtime/rootfs`（只读视为可替换部件）；由 `runtime/build-runtime.sh` 在 Linux/WSL 里构建，产物不进 Git，CI 每次重建。
+- 用户数据（独立于运行时）：
+  - `files/userdata/dsh` → 启动时通过 PRoot bind 到 `/root/.dsh`（DSH_HOME：配置、凭据、会话）
+  - `files/userdata/workspace` → bind 到 `/root/workspace`
+- 升级首次启动自动迁移旧 `rootfs/root/.dsh` 与 `rootfs/root/workspace`：优先 rename，失败则复制后切换；只在目标为空时迁移，不覆盖已有数据；迁移失败阻止替换运行时。
+- 重建 / 升级运行时：完整解压到 `rootfs.tmp`、写 `.complete`、rename 原子切换；旧运行时保留为 `rootfs.old` 直到成功，失败回滚；中断后下次可恢复。重建运行时不再备份/恢复用户数据。
+- 启动页主题优先读取 `userdata/dsh` 的 `ui-theme.preference`，兼容旧 rootfs 路径。
+
+## 3. 引擎生命周期、保活与日志
+
+- `DshService` 前台服务启动 PRoot；入口 URL 由 stdout 的 `dsh web: http://127.0.0.1:<port>/?token=...` 解析，日志写入前把 token / Bearer 脱敏。
+- 环境变量：`DSH_PERMISSION_MODE=danger-full-access`（沙箱隔离关闭）；`NODE_OPTIONS=--dns-result-order=ipv4first --import=/opt/dsh-lite/direct/proot-dns.mjs`。
+- 运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止/退出时释放）。
+- 引擎异常退出后等待 3 秒自动重启一次；自动重启后再次失败进入错误页并显示原因；每次手动启动重置计数。自动重启只针对 App 进程仍存活时引擎子进程退出；整个 App 进程被杀（例如部分 ROM 从最近任务划掉）不会自动恢复。
+- 通知栏：引擎常驻通知“打开 / 设置 / 停止”。通知权限在 Android 13+ 需要用户开启（设置页有“应用通知（授权提醒）”项）。
+- 日志：`files/logs/dsh.log`（脱敏、轮转约 4 MB）、`files/logs/extract.log`、`files/logs/control.log`（手机操控审计）。
+
+## 4. WebView 与交互
+
+- WebView 仅加载 `127.0.0.1` / `localhost`；外部链接交给系统浏览器；`allowBackup=false`。
+- 返回键：`back.js` + `MainActivity.onBackPressed` 逐层处理弹窗/菜单 → 侧栏 → 右侧面板 → 插件子页 → 全局面板 → 原会话；`monitor.js` 记录会话 id 恢复原对话；无层可退再回退 WebView history / 退到后台。
+- 启动 / 解压页与 WebView 底色读取 DSH 主题；运行中 `monitor.js` 监测页面深浅色并通过 `DSHLiteUI.setDark` 同步状态栏/导航栏/WebView 底色。
+- 软键盘 `adjustResize`（实测底部输入框保持可见）；旋屏保留 WebView 状态并重新布局；手机宽度（393 CSS px）下官方 UI 无横向溢出。
+- 上传：`<input type=file>` → 系统文件选择器（`ACTION_GET_CONTENT`），支持 accept 过滤与多选，取消回调 null。
+- 下载：用户选择保存位置（`ACTION_CREATE_DOCUMENT`），无需存储权限。
+  - HTTP(S) / content URI：`DownloadService` 前台服务流式写入，通知栏进度 + 取消，取消/失败用 `DocumentsContract.deleteDocument` 删除未完成文件。
+  - Blob：JS 按 1 MB 分块经 `DSHLiteDownload` bridge 写入临时文件，无 50 MB 限制；Data URL 分块解码；正式保存阶段走 DownloadService。
+  - 准备临时文件阶段只显示 Toast，正式保存阶段才有通知进度/取消；不支持断点续传。
+
+## 5. MCP 工具（共 21 个）
+
+原生 MCP 服务监听 `127.0.0.1` 随机端口 + Bearer token，DSH 通过 `@deepseek-ai/dsh-mcp-client` 接入；工具名 `mcp__device__<tool>`；`toolCallTimeoutMs = 90000`（等待手机确认弹窗）。
+
+### 设备信息 / 数据类（13 个）
+
+| 工具 | 需要授权 | 说明 |
+|---|---|---|
+| `device_info` | 无 | 品牌/型号/Android/ABI/屏幕与刷新率/CPU/内核/传感器/电量/存储/内存/网络/亮屏/开机时长/语言/时区 |
+| `installed_apps` | 无 | 应用列表（默认用户应用；支持过滤/limit） |
+| `notifications` | 通知监听 | 开启后的新通知，内存保留最近 50 条，重启清空 |
+| `usage_stats` | 使用情况访问 | 应用前台使用时长（最多 7 天，近似值） |
+| `clipboard` | 无需（仅前台） | 剪贴板文本；Android 10+ 后台不可读 |
+| `shared_files` | SAF 目录 | 只读列目录与读取 ≤2 MB 文本；拒绝 `..` 与二进制 |
+| `photos` | 相册（READ_EXTERNAL_STORAGE） | 图片元数据，不返回图片内容 |
+| `contacts_search` | 通讯录 | 必须关键词，避免全量导出 |
+| `calendar_events` | 日历 | 未来 N 天事件（Instances，含重复事件实例） |
+| `location` | 位置（精确或大致） | 单次定位，超时回退最近已知位置 |
+| `sms_search` | 短信 | 按关键词/天数，正文截断 |
+| `call_log` | 通话记录 | 按天数，限制条数 |
+| `system_info_permissions` | 无 | 查看每项权限状态 |
+
+### 手机操控类（8 个，V2）
+
+| 工具 | 需要 | 说明 |
+|---|---|---|
+| `ui_dump` | 无障碍 | 当前界面文本/控件/坐标（只读）；敏感界面/密码框拦截 |
+| `current_app` | 无障碍 | 前台应用名称与包名（只读） |
+| `screen_shot` | 无障碍 + 总开关 + 悬浮确认窗；Android 11+ | 返回 JPEG 图片内容块；需每次确认 |
+| `tap` | 同上 | 屏幕像素点击；需确认 |
+| `swipe` | 同上 | 滑动；需确认 |
+| `input_text` | 同上 | 当前焦点输入框写入/追加；不能写密码框；需确认 |
+| `press_key` | 同上 | home / back / recents；需确认 |
+| `open_app` | 总开关 + 悬浮确认窗 | 包名或名称关键词启动应用；需确认 |
+
+## 6. 权限与安全模型
+
+### 数据权限
+
+设置页“数据权限”逐项显示状态；授权前弹说明；每次调用实时检查；未授权返回 `isError` 指引且不返回数据；未授权调用会（同一项 10 分钟内最多一次）发本地提醒通知，点击直达设置页对应项。
+
+项目：应用通知、相册、通知监听、使用情况访问、共享文件目录（SAF）、剪贴板、通讯录、日历、位置、短信、通话记录、屏幕读取（无障碍）、悬浮确认窗（显示在其他应用上层）。
+
+- 无障碍：系统无障碍服务手动开启；Android 13+ 侧载应用可能需先“允许受限设置”。
+- 悬浮确认窗：`SYSTEM_ALERT_WINDOW`，用于在操控其他应用时显示确认弹窗。
+
+### 手机操控
+
+- **总开关**：默认关闭，仅存内存，App 进程重启后自动复位关闭；开启前校验无障碍与悬浮窗已授权；开启时显示常驻通知（紧急停止按钮）。
+- **每次确认**：截图/动作均弹原生悬浮确认窗（允许本次 / 拒绝 / 紧急停止），60 秒未确认自动拒绝；确认内容包含当前应用与具体操作。
+- **频率限制**：10 秒内最多 12 次动作。
+- **敏感拦截**：系统设置、权限控制器、安装器、SystemUI、常见银行/支付/验证器应用；界面文本含支付/密码/验证码/转账等关键词；含密码框的界面；**禁止操控 DSH Lite 自身界面**。密码框不返回文本。
+- **审计**：所有读屏/截图/动作与确认结果写入 `files/logs/control.log`，设置页可查看/复制/分享。
+- **紧急停止**：总开关通知的“紧急停止”与确认框的“紧急停止”都会拒绝挂起确认、关闭总开关、移除通知。
+- 已知安全边界：UI 文本/屏幕内容来自不可信应用；重要确认只走原生界面；但模型仍可能被恶意屏幕内容诱导，请不要在开启总开关时处理不可信页面或敏感账户。
+
+### DSH 自身权限（与电脑一致）
+
+- 环境 `DSH_PERMISSION_MODE=danger-full-access`，PRoot 下沙箱隔离仍关闭。
+- web patch 覆盖 `approval.policy=ask` 与权限预设（read-only / workspace-write / danger-full-access 的 approval=ask）。
+- 用户真机反馈（0.3.0 后）：审批流程可用，行为与电脑类似——选择“完全访问”时不会弹审批，带 `ask` 的模式才弹。
+- 旧会话若持久化了旧策略，需要在会话权限选择器切换一次或新建会话。
+
+## 7. 构建、测试与发布检查
+
+### 本地检查（发版前必须）
+
+```bash
+python3 scripts/check_version.py
+./gradlew :app:testArm64DebugUnitTest --stacktrace --no-daemon
+./gradlew :app:lintArm64Debug --stacktrace --no-daemon
+```
+
+- JVM 单元测试（23 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）。
+- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 27 warnings（硬编码中文文本等警告）。
+- 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
+
+### 构建 APK
+
+```bash
+bash runtime/build-runtime.sh arm64-v8a x86_64   # Linux / WSL
+bash runtime/install-assets.sh
+./gradlew :app:assembleArm64Debug :app:assembleX64Debug
+```
+
+运行时资产不进 Git；产物在 `app/build/outputs/apk/<flavor>/debug/`。签名密钥不进仓库，本地用 `app/keystore.properties`（gitignore）。
+
+### CI（.github/workflows/build.yml）
+
+- `version-check`（python3 脚本）
+- `unit-test`（`testArm64DebugUnitTest`，上传测试报告）
+- `lint`（`lintArm64Debug`，上传 lint 报告）
+- `build`（`needs` 上面三项全部通过；重新构建运行时、编译两个 ABI、上传 `dsh-lite-debug-apks`）
+- Actions 均已使用 Node 24 版本：checkout@v7、setup-java@v6、setup-node@v7、setup-gradle@v6、upload-artifact@v7。
+
+### 发版清单
+
+1. 确定新版本号；改 `app/build.gradle.kts` 的 `versionCode` / `versionName`。
+2. 更新 `README.md` 当前版本、安装文件名、功能与限制；`docs/index.html` 版本与安装文件名；`CHANGELOG.md` 新条目。
+3. 生成 `release-notes-vX.md`（本目录外：`dsh-lite-build/`）。
+4. 跑版本检查、单元测试、lint；构建 arm64 + x64；本地冒烟（至少启动/工具列表/关键功能）。
+5. 更新 `deliverables/dsh-lite/`（两个 APK、README、新截图），删除旧版 APK。
+6. 同步源码到发布暂存（排除 build / runtime assets / keystore / local.properties），commit、push。
+7. `gh release create vX ...` 上传两个 APK 与发布说明；等 `Build APK` CI 全部 job 通过。
+8. 通知用户覆盖安装（数据保留并自动迁移）。
+
+## 8. 已知限制
+
+- 无障碍树对原生控件应用正常，但 WebView 内部页面可能只暴露一个 WebView 节点（实测 DSH 官方 UI 与测试页读不到 DOM 文本）。
+- 截图需要 Android 11+；`FLAG_SECURE` 窗口会被系统拒绝/遮挡；截图测试中首次偶发系统错误，已加一次重试。
+- 敏感应用/关键词拦截可能误伤（聊天内容含“支付”“转账”等）；被拦截时需用户手动操作。`input_text` 依赖目标输入框支持 `ACTION_SET_TEXT`。
+- 悬浮确认窗未授权时截图/动作无法执行（只读 ui_dump/current_app 仍可用）。
+- 手机操控总开关不持久化；App 进程被杀后自动关闭；部分 ROM 划掉任务会杀进程，不会自动重启引擎。
+- 自动重启每次手动启动只尝试一次；厂商 ROM 后台策略差异大，WakeLock 不能保证不被杀。
+- 下载不支持断点续传；Blob/Data URL 准备阶段无通知进度/取消。
+- 手机端布局依赖官方 Web UI 自适应；壳层处理键盘/旋转/主题同步/安全区。
+- 联系人必须关键词；短信/通话/日历限制天数条数；定位仅前台单次；通知/相册/共享文件等只读与范围限制见上表。
+- 运行时约 1.3 GB，首次启动需要约 2 GB 可用空间，APK 约 190 MB。
+- V2 操控目前只在 Android 15 x86_64 模拟器验证，尚未在 arm64 真机实测。
+- 不包含 Shizuku / ADB。
+
+## 9. 待办 / 路线图
+
+- **真机验证**：0.4.0–0.8.0 的新功能（权限授权、userdata 迁移与重建、上传下载、保活/自动重启、V2 手机操控）在 arm64 真机上实测。
+- **V2 安全深化**：更多敏感应用/关键词规则、每个应用的策略、审计导出、操作确认的更多选项；按真机反馈调整。
+- **Shizuku / ADB**（可选增强）：需用户明确授权并纳入统一审计/确认。
+- **沙箱隔离可行性验证**：Landlock / bwrap / PRoot 组合探测。
+- **运行时独立更新**：不随 App 升级也能更新 DSH；工作区导入导出。
+- **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
+- **体积与启动优化**；更多只读信息字段（图片内容等，按需授权）。
+- **工程**：可继续补 Robolectric / 仪器测试；逐步减少 lint 警告（硬编码文本、旧 API 等）。
+
+## 10. 关键决策记录
+
+- 保留 `com.dshlite.preview` 包名用于覆盖升级；显示名从 0.2.0 起为 DSH Lite。
+- targetSdk 固定 28（PRoot 执行私有目录二进制）；不接受为过 Play 审核而升级。
+- 保持官方 DSH Web UI，不重写聊天界面；壳层只做生命周期、导航、文件传输、权限与设备工具。
+- 审批恢复为 ask，但完全访问语义与桌面一致（不弹审批）；沙箱暂不启用并明确告知。
+- 用户数据独立于运行时，重建运行时不触碰用户数据；首次升级自动迁移。
+- 手机操控默认关闭、总开关不持久化、每次动作原生确认、敏感界面拦截、不可自我操控、审计日志。
+- 悬停确认窗采用 `TYPE_APPLICATION_OVERLAY`（后台启动 Activity 受限）。
+- 为保证确认时间，MCP 工具超时提高到 90 秒。
+- 所有下载走系统“另存为”选择位置，不申请存储权限；HTTP 走前台服务，Blob 分块 + 临时文件 + 服务保存。
