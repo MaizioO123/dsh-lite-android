@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DshLitePreview"
+rootProject.name = "DshLite"
 include(":app")

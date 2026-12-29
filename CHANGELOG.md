@@ -1,5 +1,16 @@
 # 更新日志
 
+## [0.2.0] - 2026-12-29
+
+> 去掉 Preview 标识，应用正式命名为 DSH Lite。
+
+### 变更
+- 应用名、启动页标题、前台服务通知标题由 `DSH Lite Preview` 改为 `DSH Lite`。
+- 版本号改为 `0.2.0`（versionCode 6）；Release 安装包命名改为 `DSH-Lite-0.2.0-arm64.apk` / `DSH-Lite-0.2.0-x86_64.apk`。
+- Gradle 根项目名改为 `DshLite`；更新 README、GitHub Pages 与 CI artifact 名称。
+- 包名 `com.dshlite.preview` 保持不变，这样可以直接覆盖安装旧版并保留用户数据；它只是内部标识，不显示给用户。
+- 真机基础功能验证通过：登录、对话、基础系统信息读取、暗色模式。
+
 ## [0.1.4-preview] - 2026-12-29
 
 > 启动界面跟随 DSH 外观设置：深色模式下不再白屏。

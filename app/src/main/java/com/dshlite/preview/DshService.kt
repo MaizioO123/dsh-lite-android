@@ -364,7 +364,7 @@ class DshService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("DSH Lite Preview")
+            .setContentTitle("DSH Lite")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openPending)

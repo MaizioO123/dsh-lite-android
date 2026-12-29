@@ -2,7 +2,7 @@ package com.dshlite.preview
 
 /**
  * In-process state shared by the foreground service and the activity.
- * This preview keeps everything in one Android process.
+ * This app keeps everything in one Android process.
  */
 object EngineState {
     @Volatile var phase: String = "idle"

@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前是最早预览版 **v0.1.4-preview**，只适合自用尝鲜。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.2.0**。
 
 ## 截图
 
@@ -32,12 +32,10 @@
 
 支持 **arm64-v8a**（手机 / 平板）与 **x86_64**（模拟器）两种 ABI，Release 提供两个独立安装包。
 
-## 已知限制（预览版）
+## 当前状态与已知限制
 
-- **arm64 真机尚未实测**：arm64 APK 已构建并核对 ELF 架构（Node / PRoot 为 AArch64），但首次预览只在 Android 15 x86_64 模拟器上跑通。
-- **真实聊天未实测**：预览时没有 API Key，界面停在官方 `Get started`（Sign in / Add API Key）页；模型回复、工具审批、会话持久化需要填入 Key 或登录后验证。
-- **DeepSeek 账号登录只验证到打开系统浏览器**，完整 OAuth 回调与回到 App 刷新登录状态还没做适配和验证。
-- **沙箱与审批被关闭**：为绕过 PRoot 下不可用的 bwrap/Landlock，预览版启动 DSH 时设置 `DSH_PERMISSION_MODE=danger-full-access`。工具调用不弹审批，隔离关闭，只适合自用预览。
+- **核心功能已在 arm64 真机验证**：登录、对话、基础系统信息读取、暗色模式切换正常。
+- **沙箱与审批被关闭**：为绕过 PRoot 下不可用的 bwrap/Landlock，当前版本启动 DSH 时设置 `DSH_PERMISSION_MODE=danger-full-access`。工具调用不弹审批，隔离关闭，只适合自用。
 - 还没实现：极简设置页（状态/重启/重建运行时/电池优化入口）、runtime 与 userdata 分离、日志导出与分享、WebView 文件上传/下载选择器、手机端布局微调、权限引导。
 - 不包含手机操控、无障碍、Shizuku/ADB、通知/联系人/短信/共享存储读取。
 - 运行时与用户数据都在 App 私有 `filesDir/runtime/rootfs` 下；卸载 App 会全部丢失。
@@ -46,7 +44,7 @@
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-Preview-0.1.4-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.2.0-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
@@ -77,7 +75,7 @@
 
 ### GitHub Actions（推荐）
 
-push 到 `main` 或手动触发 `Build APK`：工作流在 `ubuntu-24.04` 上重新生成两个 ABI 的运行时、装进 `app/src/<flavor>/`、编译 debug APK，并在运行记录底部上传 `dsh-lite-preview-debug-apks` artifact。
+push 到 `main` 或手动触发 `Build APK`：工作流在 `ubuntu-24.04` 上重新生成两个 ABI 的运行时、装进 `app/src/<flavor>/`、编译 debug APK，并在运行记录底部上传 `dsh-lite-debug-apks` artifact。
 
 ### 本地
 
@@ -115,7 +113,6 @@ docs/                        GitHub Pages 宣传页与截图
 - 极简设置页：运行时状态、启动/停止/重启、重建运行时、导出日志、电池优化入口
 - runtime 与 userdata 分离；运行时原子升级并保留会话和 Key
 - WebView 文件上传/下载选择器、软键盘/旋转/返回键细节、手机布局微调
-- DeepSeek 账号 OAuth 在 Android 上的回调与登录态刷新
 - 只读设备信息的更多字段（需单独设计权限）
 - **V2（另行评估）**：手机操控（无障碍读屏/截图/点击/输入/启动应用），Shizuku/ADB 可选，以及通知/联系人/短信/文件等需额外授权的信息读取
 

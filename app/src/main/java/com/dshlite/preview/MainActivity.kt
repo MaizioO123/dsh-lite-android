@@ -132,7 +132,7 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val title = TextView(this).apply {
-            text = "DSH Lite Preview"
+            text = "DSH Lite"
             textSize = 22f
             setTextColor(if (startupDark) DARK_TEXT else LIGHT_TEXT)
             gravity = Gravity.CENTER

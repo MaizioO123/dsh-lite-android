@@ -50,6 +50,6 @@ jobs:
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-lite-preview-debug-apks
+          name: dsh-lite-debug-apks
           path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
