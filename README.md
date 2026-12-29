@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前是最早预览版 **v0.1-preview**，只适合自用尝鲜。
+> 非官方社区项目，与 DeepSeek 公司无关。当前是最早预览版 **v0.1.1-preview**，只适合自用尝鲜。
 
 ## 截图
 
@@ -26,6 +26,7 @@
 - **官方 Web UI**：`dsh --profile web` 只监听 `127.0.0.1`，系统 WebView 全屏加载官方界面；会话、模型设置、登录、流式输出都走官方实现。
 - **只读设备信息工具**：原生 Kotlin 在 `127.0.0.1` 起 MCP 服务，DSH 侧用配置接入 `@deepseek-ai/dsh-mcp-client`，工具名 `mcp__device__device_info`。返回品牌/型号、Android 版本/SDK、ABI、屏幕分辨率/密度、电量/充电状态/电池温度、存储、内存、网络类型/是否计费、亮屏状态、开机时长、语言、时区、App 版本。
 - **基础生命周期**：前台服务常驻通知（打开 / 停止）、启动失败页、查看运行日志、重试；日志中的入口 token 会脱敏。
+- **返回键适配**：Android 返回键按界面层级逐层返回（弹窗 / 菜单 → 左侧抽屉 → 右侧面板 → 插件设置子页 → 全局面板 → 会话），主界面才退回桌面。
 - **持久化**：运行时、DSH 配置、会话和凭据保存在 App 私有目录，强杀重开不重复解压。
 
 支持 **arm64-v8a**（手机 / 平板）与 **x86_64**（模拟器）两种 ABI，Release 提供两个独立安装包。
@@ -44,7 +45,7 @@
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-Preview-0.1-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-Preview-0.1.1-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。

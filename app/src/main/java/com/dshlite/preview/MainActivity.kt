@@ -38,6 +38,9 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var loadedUrl: String? = null
     private var extracting = false
+    private val backScript: String by lazy {
+        assets.open("back.js").bufferedReader().use { it.readText() }
+    }
 
     private val poll = object : Runnable {
         override fun run() {
@@ -279,10 +282,20 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.visibility == View.VISIBLE && webView.canGoBack()) {
-            webView.goBack()
-        } else {
+        if (!::webView.isInitialized || webView.visibility != View.VISIBLE || webView.url == null) {
             moveTaskToBack(true)
+            return
+        }
+        try {
+            webView.evaluateJavascript(backScript) { result ->
+                // true  -> an in-page layer (dialog, drawer, rightbar, panel, ...) was handled
+                // false -> fall back to WebView history, then leave the task
+                if (result == "true" || result == "\"true\"") return@evaluateJavascript
+                if (isFinishing || isDestroyed) return@evaluateJavascript
+                if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
+            }
+        } catch (_: Exception) {
+            if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
         }
     }
 
