@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.8.1**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.8.2**。
 
 开发记录（功能状态、权限与安全模型、设计决策、发版检查清单、待办）：[DEVELOPMENT.md](DEVELOPMENT.md)。
 
@@ -78,14 +78,14 @@
 - 屏幕截图需要 Android 11+；带 `FLAG_SECURE` 的窗口会被系统拒绝或遮挡。
 - 敏感应用 / 关键词拦截可能误伤（例如聊天内容里出现“支付”“转账”）；被拦截时需用户手动操作。目标输入框不支持 `ACTION_SET_TEXT` 时 input_text 会失败。
 - 悬浮确认窗权限未开启时，截图与动作无法执行（只读的 ui_dump / current_app 仍可用）；手机操控总开关不持久化，App 进程重启后自动关闭。
-- 无障碍服务是否保留由厂商 ROM 决定：vivo / iQOO 等可能因后台清理或安全限制名单自动关闭无障碍。请在设置页允许自启动 / 后台高耗电 / 忽略电池优化并锁定最近任务；本版提供厂商设置快捷入口与“无障碍诊断”（含 `accessibility.log`）用于确认服务是否连接。Android 没有标准的“自启动权限”可供 App 声明或弹窗申请。
+- 无障碍服务是否保留由厂商 ROM 决定：vivo / iQOO 等可能因后台清理或安全限制名单自动关闭无障碍。请在设置页允许自启动 / 后台高耗电 / 忽略电池优化并锁定最近任务；本版提供厂商设置快捷入口与“无障碍诊断”（含 `accessibility.log`）用于确认服务是否连接。Android 没有标准的“自启动权限”可供 App 声明或弹窗申请。系统保存无障碍服务名时可能使用短格式（`包名/.Service`）或完整格式；本版两种都识别。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
 - 首次解压约 1.3 GB，需要约 2 GB 可用空间；APK 约 190 MB。
 
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.8.1-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.8.2-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。

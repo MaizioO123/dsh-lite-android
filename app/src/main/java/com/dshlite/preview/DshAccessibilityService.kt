@@ -1,11 +1,13 @@
 package com.dshlite.preview
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -20,7 +22,10 @@ import java.util.Locale
 class DshAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
-        log("service connected capabilities=${runCatching { serviceInfo?.capabilities }.getOrNull()}")
+        log(
+            "service connected capabilities=${runCatching { serviceInfo?.capabilities }.getOrNull()} " +
+                "enabledList=${rawEnabledList(this)}"
+        )
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -58,12 +63,42 @@ class DshAccessibilityService : AccessibilityService() {
         fun componentName(context: Context): String =
             ComponentName(context, DshAccessibilityService::class.java).flattenToString()
 
-        fun isEnabled(context: Context): Boolean {
-            val flat = Settings.Secure.getString(
+        fun rawEnabledList(context: Context): String =
+            Settings.Secure.getString(
                 context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: return false
-            val component = componentName(context)
-            return flat.split(':').any { it.equals(component, ignoreCase = true) }
+            ) ?: ""
+
+        /**
+         * Settings may store either "pkg/pkg.Service" or the short "pkg/.Service"
+         * form; compare parsed components instead of raw strings.
+         */
+        fun inSettingsList(context: Context): Boolean {
+            val self = ComponentName(context, DshAccessibilityService::class.java)
+            return rawEnabledList(context).split(':').any {
+                ComponentIds.matches(it, self.packageName, self.className)
+            }
+        }
+
+        fun reportedByManager(context: Context): Boolean = runCatching {
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                ?: return false
+            val self = ComponentName(context, DshAccessibilityService::class.java)
+            am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                .orEmpty()
+                .any { info ->
+                    val id = info.id ?: return@any false
+                    val parsed = ComponentName.unflattenFromString(id) ?: return@any false
+                    parsed == self
+                }
+        }.getOrDefault(false)
+
+        /**
+         * A connected service is usable even if the settings cache is stale;
+         * otherwise accept either the settings list or AccessibilityManager.
+         */
+        fun isEnabled(context: Context): Boolean {
+            if (instance != null) return true
+            return inSettingsList(context) || reportedByManager(context)
         }
 
         fun isConnected(): Boolean = instance != null

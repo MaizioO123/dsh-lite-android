@@ -688,8 +688,10 @@ class SettingsActivity : Activity() {
         return buildString {
             append("系统 accessibility_enabled：$enabledFlag\n")
             append("系统 enabled_accessibility_services：$enabledList\n")
-            append("DSH 服务是否在系统列表中：${DshAccessibilityService.isEnabled(this@SettingsActivity)}\n")
+            append("DSH 服务是否在系统列表中（兼容全/短格式）：${DshAccessibilityService.inSettingsList(this@SettingsActivity)}\n")
+            append("AccessibilityManager 已启用列表包含本服务：${DshAccessibilityService.reportedByManager(this@SettingsActivity)}\n")
             append("DSH 服务是否已连接：${DshAccessibilityService.isConnected()}\n")
+            append("综合判断是否已启用：${DshAccessibilityService.isEnabled(this@SettingsActivity)}\n")
             append("AccessibilityManager.isEnabled：${am?.isEnabled == true}\n")
             append("App 版本：${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"}\n")
             append("设备：${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n\n")

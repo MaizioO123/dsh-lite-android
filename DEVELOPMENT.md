@@ -1,6 +1,6 @@
 # DSH Lite for Android — 开发记录
 
-> 最后更新：2026-12-29。当前已发布版本 **0.8.1**（含单元测试 / lint / 版本一致性检查，以及无障碍诊断与厂商自启动快捷入口）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
+> 最后更新：2026-12-29。当前已发布版本 **0.8.2**（修复无障碍服务全/短格式识别导致的状态误判）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
 
 ## 1. 项目定位与硬约束
 
@@ -88,6 +88,7 @@
 
 - 无障碍：系统无障碍服务手动开启；Android 13+ 侧载应用可能需先“允许受限设置”。
 - 无障碍排障：设置页提供“打开自启动 / 后台管理设置（厂商入口）”“打开应用信息（允许受限设置 / 权限）”以及“无障碍诊断”（显示系统 accessibility_enabled、enabled_accessibility_services、AccessibilityManager 状态、服务是否连接、accessibility.log 末尾）；状态区分“已开启（已连接）/已开启（服务未连接）”。Android 没有标准“自启动权限”可被 App 声明或弹窗申请，只能引导用户到厂商设置手动允许（vivo/iQOO 需自启动、后台高耗电、忽略电池优化、最近任务锁定；若仍被系统关闭，可能是厂商安全/限制名单）。
+- 无障碍/通知监听判断使用 `ComponentIds` 解析全/短格式组件名（如 `pkg/pkg.Service` 与 `pkg/.Service`），并参考 `AccessibilityManager` 已启用列表与实际连接状态；避免系统已启用时误报未授权。
 - 悬浮确认窗：`SYSTEM_ALERT_WINDOW`，用于在操控其他应用时显示确认弹窗。
 
 ### 手机操控
@@ -117,7 +118,7 @@ python3 scripts/check_version.py
 ./gradlew :app:lintArm64Debug --stacktrace --no-daemon
 ```
 
-- JVM 单元测试（23 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）。
+- JVM 单元测试（29 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）。
 - Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 27 warnings（硬编码中文文本等警告）。
 - 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
 
@@ -162,12 +163,12 @@ bash runtime/install-assets.sh
 - 手机端布局依赖官方 Web UI 自适应；壳层处理键盘/旋转/主题同步/安全区。
 - 联系人必须关键词；短信/通话/日历限制天数条数；定位仅前台单次；通知/相册/共享文件等只读与范围限制见上表。
 - 运行时约 1.3 GB，首次启动需要约 2 GB 可用空间，APK 约 190 MB。
-- V2 操控已在用户 arm64 真机（vivo OriginOS 7）大致测试正常；但 OriginOS 上无障碍服务存在被系统自动关闭/状态显示不一致的问题，0.8.1 已加自启动/后台设置快捷入口、无障碍诊断与连接日志，仍需真机确认是否解决或进一步适配。
+- V2 操控已在用户 arm64 真机（vivo OriginOS 7）大致测试正常；用户反馈无障碍“启用马上变未启用、退出后实际又启用”。0.8.2 定位到 App 侧一个真实 bug：系统可能以短格式 `pkg/.Service` 保存服务名，原判断只认完整格式，导致系统已启用/已连接时仍误报未开启（`permission required: accessibility`）。已修复并用模拟器短格式实测通过（`current_app` 成功、`system_info_permissions` 显示已连接）。若真机仍被系统关闭，则属于厂商后台清理/限制策略，需结合“无障碍诊断”进一步确认。
 - 不包含 Shizuku / ADB。
 
 ## 9. 待办 / 路线图
 
-- **真机验证**：继续验证 vivo OriginOS 7 上无障碍服务的保留问题；其他新功能（权限授权、userdata 迁移与重建、上传下载、保活/自动重启）按需回归。
+- **真机验证**：验证 0.8.2 在 vivo OriginOS 7 上无障碍状态与 `current_app` / `ui_dump` 是否恢复正常；若仍出现自动关闭，收集“无障碍诊断”文本与 `accessibility.log` 判断是厂商策略。其他新功能（权限授权、userdata 迁移与重建、上传下载、保活/自动重启）按需回归。
 - **V2 安全深化**：更多敏感应用/关键词规则、每个应用的策略、审计导出、操作确认的更多选项；按真机反馈调整。
 - **Shizuku / ADB**（可选增强）：需用户明确授权并纳入统一审计/确认。
 - **沙箱隔离可行性验证**：Landlock / bwrap / PRoot 组合探测。

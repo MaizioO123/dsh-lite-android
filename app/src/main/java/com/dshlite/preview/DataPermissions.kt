@@ -6,7 +6,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -249,8 +248,8 @@ object DataPermissions {
         val flat = Settings.Secure.getString(
             context.contentResolver, "enabled_notification_listeners"
         ) ?: return false
-        val component = ComponentName(context, DshNotificationListener::class.java).flattenToString()
-        return flat.split(':').any { it.equals(component, ignoreCase = true) }
+        val className = DshNotificationListener::class.java.name
+        return flat.split(':').any { ComponentIds.matches(it, context.packageName, className) }
     }
 
     private fun usageAccessEnabled(context: Context): Boolean {
