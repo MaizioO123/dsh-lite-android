@@ -1,14 +1,26 @@
 # 更新日志
 
-## [Unreleased]
+## [0.8.1] - 2026-12-29
 
-### 工程 / 质量
+> 无障碍排障增强（vivo OriginOS 等）：自启动 / 后台管理设置快捷入口、应用信息入口、无障碍连接诊断与日志；同时包含 0.8.0 之后的工程检查。
+
+### 新增
+- 设置页新增“打开自启动 / 后台管理设置（厂商入口）”和“打开应用信息（允许受限设置 / 权限）”按钮；`OemSettings` 尝试 vivo/iQOO、小米/Redmi/POCO、华为/荣耀、OPPO/一加/realme、三星等常见自启动页面，找不到时回退到应用信息。
+- 无障碍连接诊断：点击“屏幕读取（无障碍）”可查看系统 `accessibility_enabled`、`enabled_accessibility_services`、无障碍管理器状态、服务是否连接、设备与版本，以及 `files/logs/accessibility.log` 末尾；支持复制 / 刷新。
+- `DshAccessibilityService` 记录 connected / interrupted / unbound / destroyed 生命周期日志（`accessibility.log`）。
+- 状态区分：无障碍显示“已开启（已连接）/ 已开启（服务未连接）/ 未开启”；`system_info_permissions` 也会显示连接状态。
+- 后台保活指引更新：明确 Android 没有标准“自启动权限”可被 App 声明/弹窗申请，vivo/iQOO 需手动允许自启动、后台高耗电、忽略电池优化、锁定最近任务，并提示可能被系统限制名单拦截。
+
+### 工程 / 质量（原 Unreleased）
 - 新增 JVM 单元测试（JUnit 4，23 个用例）：`FileNames`、`SafePaths`、`SensitiveRules`、`StartupTheme`；把对应纯逻辑从 Android 代码中抽成可测试对象。
 - 开启 Android Lint 的 `abortOnError = true`（`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用）；修复/标注 5 个 lint 错误，当前 0 errors / 27 warnings。
 - 新增 `scripts/check_version.py`，校验 Gradle versionName 与 README、docs、CHANGELOG、APK 文件名一致。
 - CI 新增 `version-check`、`unit-test`、`lint` 三个并行 job，`build` 依赖它们全部通过；失败时上传测试 / lint 报告。
 - 新增 `DEVELOPMENT.md`：功能状态、MCP 工具表、权限与安全模型、关键决策、发布检查清单与待办。
 - 更新项目介绍与 MCP 指令文案：不再将整个项目描述为“只读设备信息工具”，改为设备信息/数据读取 + 可选的手机操控（默认关闭、原生确认、敏感界面拦截）。
+
+### 说明
+- 无障碍开关在解除受限设置后仍被系统立即弹回时，常见原因仍是厂商后台清理或安全/限制名单；本版提供诊断日志用于确认服务是否曾连接。vivo 的自启动/后台高耗电需手动在系统设置中允许，App 无法静默获取。
 
 ## [0.8.0] - 2026-12-29
 

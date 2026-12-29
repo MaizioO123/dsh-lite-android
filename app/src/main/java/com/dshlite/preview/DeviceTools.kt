@@ -287,6 +287,11 @@ object DeviceTools {
                 item.key == DataPermissions.KEY_CLIPBOARD -> "无需授权（仅前台可读）"
                 item.key == DataPermissions.KEY_SHARED_FILES ->
                     if (granted) "已选择目录" else "未选择目录（未授权）"
+                item.key == DataPermissions.KEY_ACCESSIBILITY -> when {
+                    !granted -> "未授权"
+                    DshAccessibilityService.isConnected() -> "已授权（服务已连接）"
+                    else -> "已授权，但无障碍服务未连接：请让用户重新开关无障碍，并检查自启动/后台高耗电/系统限制"
+                }
                 granted -> "已授权"
                 else -> "未授权"
             }

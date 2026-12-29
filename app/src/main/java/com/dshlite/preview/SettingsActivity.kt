@@ -19,6 +19,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -205,6 +206,22 @@ class SettingsActivity : Activity() {
         column.addView(guideButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
+        })
+        val autoStartButton = Button(this).apply {
+            text = "打开自启动 / 后台管理设置（厂商入口）"
+            setOnClickListener { OemSettings.openAutoStart(this@SettingsActivity) }
+        }
+        column.addView(autoStartButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        val appInfoButton = Button(this).apply {
+            text = "打开应用信息（允许受限设置 / 权限）"
+            setOnClickListener { openAppDetailsSettings() }
+        }
+        column.addView(appInfoButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
         })
 
         val permissionTitle = TextView(this).apply {
@@ -523,7 +540,7 @@ class SettingsActivity : Activity() {
             manufacturer.contains("oppo") || manufacturer.contains("oneplus") || manufacturer.contains("realme") ->
                 "OPPO / 一加 / realme：设置 → 应用管理 → DSH Lite → 耗电管理 / 允许后台运行 / 自启动；最近任务锁定。"
             manufacturer.contains("vivo") || manufacturer.contains("iqoo") ->
-                "vivo / iQOO：设置 → 应用与权限 → 自启动 → 允许；电池 → 后台耗电管理 → 允许后台高耗电；最近任务锁定。"
+                "vivo / iQOO：设置 → 应用与权限 → 权限管理 → 自启动 / 后台运行允许；电池 → 后台耗电管理 → 允许后台高耗电；最近任务锁定。若无障碍开关仍被系统自动关闭，可能是被后台清理或系统安全/限制名单拦截。"
             manufacturer.contains("samsung") ->
                 "三星：设置 → 应用程序 → DSH Lite → 电池 → 不受限制；关闭“休眠应用”。"
             else ->
@@ -535,6 +552,7 @@ class SettingsActivity : Activity() {
             "3. 保持唤醒默认开启，运行期间持有 PARTIAL_WAKE_LOCK。\n" +
             "4. 允许自启动 / 后台运行，并在最近任务中锁定。\n\n" +
             "$vendor\n\n" +
+            "说明：Android 没有标准的“自启动权限”可以被 App 声明或弹窗申请；自启动、后台高耗电等是厂商系统里的手动开关。请用设置页的“打开自启动 / 后台管理设置”快捷入口（不同 ROM 页面不同，打不开会跳到应用信息）。\n\n" +
             "注意：具体选项因系统版本和 ROM 而异；即使全部设置完成，系统仍可能回收进程。"
         AlertDialog.Builder(this)
             .setTitle("后台保活指引（${Build.MANUFACTURER}）")
@@ -599,8 +617,7 @@ class SettingsActivity : Activity() {
             DataPermissions.KEY_USAGE ->
                 handleSpecialAccess(item, Settings.ACTION_USAGE_ACCESS_SETTINGS)
             DataPermissions.KEY_SHARED_FILES -> handleSharedFiles(item)
-            DataPermissions.KEY_ACCESSIBILITY ->
-                handleSpecialAccess(item, Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            DataPermissions.KEY_ACCESSIBILITY -> handleAccessibility(item)
             DataPermissions.KEY_OVERLAY -> handleOverlayPermission(item)
             else -> handleRuntimePermission(item)
         }
@@ -621,6 +638,74 @@ class SettingsActivity : Activity() {
             .setMessage(item.explanation)
             .setPositiveButton("去开启") { _, _ -> openOverlaySettings() }
             .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun handleAccessibility(item: DataPermissions.Item) {
+        val granted = DataPermissions.isGranted(this, item.key)
+        val connected = DshAccessibilityService.isConnected()
+        if (!granted) {
+            AlertDialog.Builder(this)
+                .setTitle("开启「${item.label}」")
+                .setMessage(item.explanation +
+                    "\n\n提示：Android 13+ 侧载安装如果无障碍开关是灰色的或被自动弹回，请到 应用信息 → 右上角菜单 → 允许受限设置。\n" +
+                    "vivo/iQOO：还需允许自启动、允许后台高耗电、忽略电池优化，并在最近任务锁定。")
+                .setPositiveButton("去开启") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+                .setNeutralButton("打开应用信息") { _, _ -> openAppDetailsSettings() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        if (!connected) {
+            AlertDialog.Builder(this)
+                .setTitle("无障碍已启用，但服务未连接")
+                .setMessage("系统设置里已列出服务，但它尚未连接到 App。可能原因：\n\n" +
+                    "· 系统刚开启还在绑定，稍等几秒再看\n" +
+                    "· 服务被 ROM 后台清理（vivo/iQOO 常见）\n" +
+                    "· 无障碍服务被厂商安全策略/限制名单拦截\n\n" +
+                    "建议：在系统无障碍设置里关闭再开启一次；允许自启动 / 后台高耗电 / 忽略电池优化并锁定最近任务；查看诊断日志确认是否连接过。")
+                .setPositiveButton("打开无障碍设置") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+                .setNeutralButton("自启动/后台设置") { _, _ -> OemSettings.openAutoStart(this) }
+                .setNegativeButton("诊断") { _, _ -> showAccessibilityDiagnostics() }
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("${item.label}：已连接")
+            .setMessage("无障碍服务已连接，可返回测试 current_app / ui_dump。\n\n如之后出现自动关闭，请检查自启动、后台高耗电与电池优化设置。")
+            .setPositiveButton("打开无障碍设置") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+            .setNeutralButton("自启动/后台设置") { _, _ -> OemSettings.openAutoStart(this) }
+            .setNegativeButton("诊断") { _, _ -> showAccessibilityDiagnostics() }
+            .show()
+    }
+
+    private fun accessibilityDiagnosticsText(): String {
+        val enabledList = Settings.Secure.getString(contentResolver, "enabled_accessibility_services") ?: "(null)"
+        val enabledFlag = Settings.Secure.getInt(contentResolver, "accessibility_enabled", 0)
+        val am = getSystemService(AccessibilityManager::class.java)
+        val log = File(File(filesDir, "logs"), "accessibility.log")
+        val tail = if (log.isFile) runCatching { log.readText().takeLast(4000) }.getOrDefault("") else ""
+        return buildString {
+            append("系统 accessibility_enabled：$enabledFlag\n")
+            append("系统 enabled_accessibility_services：$enabledList\n")
+            append("DSH 服务是否在系统列表中：${DshAccessibilityService.isEnabled(this@SettingsActivity)}\n")
+            append("DSH 服务是否已连接：${DshAccessibilityService.isConnected()}\n")
+            append("AccessibilityManager.isEnabled：${am?.isEnabled == true}\n")
+            append("App 版本：${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"}\n")
+            append("设备：${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n\n")
+            append("accessibility.log 末尾：\n")
+            append(tail.ifBlank { "（暂无日志）" })
+        }
+    }
+
+    private fun showAccessibilityDiagnostics() {
+        val text = accessibilityDiagnosticsText()
+        AlertDialog.Builder(this)
+            .setTitle("无障碍诊断")
+            .setMessage(text)
+            .setPositiveButton("关闭", null)
+            .setNeutralButton("复制") { _, _ -> copyLog(text) }
+            .setNegativeButton("刷新") { _, _ -> showAccessibilityDiagnostics() }
             .show()
     }
 

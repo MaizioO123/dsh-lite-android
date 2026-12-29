@@ -214,7 +214,11 @@ object DataPermissions {
         KEY_NOTIFICATIONS -> if (isGranted(context, key)) "已开启" else "未开启（点击开启）"
         KEY_USAGE -> if (isGranted(context, key)) "已开启" else "未开启（点击开启）"
         KEY_SHARED_FILES -> if (isGranted(context, key)) "已选择目录" else "未选择（点击选择）"
-        KEY_ACCESSIBILITY -> if (isGranted(context, key)) "已开启" else "未开启（点击开启）"
+        KEY_ACCESSIBILITY -> when {
+            !isGranted(context, key) -> "未开启（点击开启）"
+            DshAccessibilityService.isConnected() -> "已开启（已连接）"
+            else -> "已开启（服务未连接）"
+        }
         KEY_OVERLAY -> if (isGranted(context, key)) "已开启" else "未开启（点击开启）"
         else -> if (isGranted(context, key)) "已授权" else "未授权（点击授权）"
     }
