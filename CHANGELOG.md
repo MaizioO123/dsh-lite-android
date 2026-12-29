@@ -1,5 +1,30 @@
 # 更新日志
 
+## [0.9.2] - 2026-12-29
+
+> 排查 Android 17 手动开启无障碍后立即被系统解除的问题：发布包改为 release（不可调试）构建，无障碍服务配置对齐 DSH Go，诊断新增构建类型与受限设置状态。自动恢复暂不作为本版重点。
+
+### 变更
+- **发布构建改为 release**：此前 0.8.x–0.9.1 的 GitHub Release APK 实际是 debug 构建（`application-debuggable=true`）；0.9.2 起改用 `assembleArm64Release` / `assembleX64Release`，不可调试，仍使用同一预览签名（证书 SHA-256 `15756aaf...9194fae`），可覆盖安装旧版并保留数据。CI 继续构建 debug APK 用于检查。
+- **无障碍服务配置对齐 DSH Go**（DSH Go 也是 minSdk 26 / targetSdk 28）：
+  - `android:isAccessibilityTool="false"` 显式声明；
+  - `notificationTimeout="0"`；
+  - 事件类型增加 `typeWindowsChanged|typeViewTextChanged|typeViewTextSelectionChanged|typeViewScrolled`；
+  - Android 13+ 的 `res/xml-v33` 增加 `flagInputMethodEditor`；
+  - `DshAccessibilityService.onServiceConnected()` 调用 `super.onServiceConnected()`。
+- **无障碍诊断新增**：`构建类型：debug / release`、`受限设置状态`（`ACCESS_RESTRICTED_SETTINGS` AppOp 模式 + packageSource）；仍保留原始 `enabled_accessibility_services`、`inSettingsList`、`reportedByManager`、`isConnected`。
+- 0.9.1 的自动恢复功能保留（默认关闭）；本版不以其为排查重点。
+
+### 验证
+- Android 15 x86_64 模拟器：release x64 APK 覆盖安装成功，正常启动引擎与前台服务；`dumpsys accessibility` 显示新配置已生效（`notificationTimeout=0`、6 种事件类型、capabilities=161）；诊断显示“构建类型：release（不可调试）”，受限设置状态在模拟器上为 `未知（mode=null）`（未崩溃）。
+- `aapt2 dump badging` 确认 release APK 无 `application-debuggable`、targetSdk 28、versionCode 17 / versionName 0.9.2；签名指纹与旧版一致。
+- JVM 单测 41 个、lint 检查通过（以发版前命令结果为准）。
+- vivo V2546A / Android 17 手动开启是否改善仍待用户真机确认。
+
+### 说明
+- 用户 2026-12-29 的真机诊断显示：原始服务名是完整格式，`inSettingsList / reportedByManager / instance!=null` 均为 true；`accessibility.log` 中服务 `connected` 后 0.5–1 秒即 `unbound`/`destroyed`，约 9–18 秒后重连。**撤回“短格式误判”作为该现象的根因结论**。
+- 此次改动是排查实验，不代表根因已经确定。
+
 ## [0.9.1] - 2026-12-29
 
 > 无障碍自动恢复：对齐 DSH Go 的 A11yKeeper，新增 WRITE_SECURE_SETTINGS 授权（ADB 命令 / Shizuku 一键）与自动写回 / 重绑。

@@ -2,10 +2,12 @@ package com.dshlite.preview
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -15,6 +17,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -850,10 +853,32 @@ class SettingsActivity : Activity() {
             append("综合判断是否已启用：${DshAccessibilityService.isEnabled(this@SettingsActivity)}\n")
             append("AccessibilityManager.isEnabled：${am?.isEnabled == true}\n")
             append("App 版本：${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"}\n")
+            val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            append("构建类型：${if (debuggable) "debug（可调试）" else "release（不可调试）"}\n")
+            append("受限设置状态：${restrictedSettingsLabel()}\n")
             append("设备：${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n\n")
             append("accessibility.log 末尾：\n")
             append(tail.ifBlank { "（暂无日志）" })
         }
+    }
+
+    private fun restrictedSettingsLabel(): String {
+        if (Build.VERSION.SDK_INT < 33) return "不适用（Android 13 以下）"
+        val ops = getSystemService(AppOpsManager::class.java) ?: return "无法读取（无 AppOps）"
+        val mode = runCatching {
+            ops.unsafeCheckOpRawNoThrow("android:access_restricted_settings", Process.myUid(), packageName)
+        }.getOrNull()
+        val source = runCatching {
+            packageManager.getInstallSourceInfo(packageName).packageSource
+        }.getOrNull()
+        val state = when (mode) {
+            AppOpsManager.MODE_ALLOWED -> "已允许（不再受限）"
+            AppOpsManager.MODE_ERRORED -> "受限（需点一次无障碍开关触发提示，再到应用信息⋮允许受限设置）"
+            AppOpsManager.MODE_IGNORED -> "已确认受限提示（需到应用信息⋮允许受限设置）"
+            AppOpsManager.MODE_DEFAULT -> "由安装来源决定（本地/下载来源需允许受限设置）"
+            else -> "未知（mode=$mode）"
+        }
+        return "$state / packageSource=$source"
     }
 
     private fun showAccessibilityDiagnostics() {

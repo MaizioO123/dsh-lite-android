@@ -1,6 +1,6 @@
 # DSH Lite for Android — 开发记录
 
-> 最后更新：2026-12-29。当前已发布版本 **0.9.1**（无障碍自动恢复，对齐 DSH Go 的 A11yKeeper；0.9.0 为 Landlock 沙盒）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
+> 最后更新：2026-12-29。当前已发布版本 **0.9.2**（排查 Android 17 手动开启无障碍：release 构建、无障碍配置对齐 DSH Go、诊断增加构建类型/受限设置；0.9.0 为 Landlock 沙盒、0.9.1 为自动恢复）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
 
 ## 1. 项目定位与硬约束
 
@@ -90,6 +90,7 @@
 - 无障碍排障：设置页提供“打开自启动 / 后台管理设置（厂商入口）”“打开应用信息（允许受限设置 / 权限）”以及“无障碍诊断”（显示系统 accessibility_enabled、enabled_accessibility_services、AccessibilityManager 状态、服务是否连接、accessibility.log 末尾）；状态区分“已开启（已连接）/已开启（服务未连接）”。Android 没有标准“自启动权限”可被 App 声明或弹窗申请，只能引导用户到厂商设置手动允许（vivo/iQOO 需自启动、后台高耗电、忽略电池优化、最近任务锁定；若仍被系统关闭，可能是厂商安全/限制名单）。
 - 无障碍/通知监听判断使用 `ComponentIds` 解析全/短格式组件名（如 `pkg/pkg.Service` 与 `pkg/.Service`），并参考 `AccessibilityManager` 已启用列表与实际连接状态；避免系统已启用时误报未授权。
 - **0.8.2 根因结论（已修正）**：短格式兼容、`AccessibilityManager` 列表、已连接实例三者都在 0.8.2 加入。当时把改善归因于“短格式误判”没有用户真机原始 `enabled_accessibility_services` 证据；2026-12-29 用户 vivo V2546A / Android 17 (SDK 37) 的诊断显示原始列表是完整格式 `com.dshlite.preview/com.dshlite.preview.DshAccessibilityService`，且 `inSettingsList / reportedByManager / instance!=null` 全为 true。**短格式不是这次 vivo 现象的原因**，应撤回该根因说法。同期 `accessibility.log` 显示服务多次在 `connected` 后 0.5–1 秒内被 `unbound`/`destroyed`，9–18 秒后又重连；该快照中无 `keeper:` 行，自动恢复可能未开启或未授予 `WRITE_SECURE_SETTINGS`。需要继续确认这些 unbind 是用户手动切换、系统策略还是进程被杀导致。
+- **0.9.2 排查方向（用户明确：先不研究自动恢复，手动开启必须可用）**：对比 DSH Go（`phone_accessibility_service.xml` / `xml-v33`、`PhoneA11yService.kt`、`build.gradle.kts`）：两边均 `minSdk 26 / targetSdk 28`；DSH Go 无障碍配置含 `isAccessibilityTool=false`、`notificationTimeout=0`、事件类型 `typeWindowsChanged|typeViewTextChanged|typeViewTextSelectionChanged|typeViewScrolled`（加上窗口状态/内容变化），Android 13+ 的 flags 额外含 `flagInputMethodEditor`，并在 `onServiceConnected` 调 `super.onServiceConnected()`。DSH Lite 0.9.1 及之前缺这些，且发布 APK 是 **debug 构建（application-debuggable=true）**；DSH Go 发布包是 release（不可调试）。0.9.2 对齐无障碍配置并首次发布 **release 构建**（同签名），诊断加入构建类型、`ACCESS_RESTRICTED_SETTINGS` appop 与 packageSource。上述差异是否能改善 Android 17 上手动开启后立即被系统 unbound，尚需真机确认。
 - **自动恢复无障碍（0.9.1，默认关闭）**：`AccessibilityKeeper` + `KeeperPlan`，偏好键 `a11y_auto_restore`（DataPermissions.PREFS，默认 false）。仅当已授予 `WRITE_SECURE_SETTINGS` 且开关开启时生效：系统把本服务从 `enabled_accessibility_services` 删除 → ADD 写回完整组件名并设 `accessibility_enabled=1`；仍在列表但超过 10 秒未连接 → REBIND（移除、等 1 秒、写回并置 enabled=1）；连续写退避 5s→10min，服务稳定 60s 后清零；写回内容保留其他无障碍服务，兼容短格式条目。触发点：MainActivity.onCreate、SettingsActivity.onResume、DshService 每 5 秒循环。结果写入 `files/logs/accessibility.log`（`keeper: ...`）。**开启后用户在系统设置里关闭“屏幕读取”也会被自动重新打开**，必须在 DSH Lite 设置页关闭自动恢复；强制停止后系统清除无障碍，重新打开 DSH Lite 才恢复。未授予权限时不影响原有行为。
 - 权限与 Shizuku：清单声明 `WRITE_SECURE_SETTINGS`（受保护权限）与 `moe.shizuku.manager.permission.API_V23`，并注册 `rikka.shizuku.ShizukuProvider`；依赖 `dev.rikka.shizuku:api/provider:13.1.5`。设置页“自动恢复无障碍”弹窗可复制 `adb shell pm grant com.dshlite.preview android.permission.WRITE_SECURE_SETTINGS`；或点“通过 Shizuku 授予”：`ShizukuGrant` 请求 Shizuku 权限，绑定 `SecureSettingsGrantService`（Shizuku UserService，shell/root 进程，AIDL `ISecureSettingsGrant`），执行 `pm grant --user <id> <本包> WRITE_SECURE_SETTINGS`，调用前校验 caller UID 与包名。Shizuku 未运行时应用不崩溃，回退显示 ADB 命令。手机操控本身不依赖 Shizuku。
 - 悬浮确认窗：`SYSTEM_ALERT_WINDOW`，用于在操控其他应用时显示确认弹窗。
@@ -125,7 +126,7 @@ python3 scripts/check_version.py
 ```
 
 - JVM 单元测试（41 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）、`SandboxProbeOutputTest`（6）、`KeeperPlanTest`（6）。
-- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 25 warnings（硬编码中文文本等警告）。
+- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 26 warnings（硬编码中文文本等警告）。
 - 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
 
 ### 构建 APK
@@ -173,6 +174,7 @@ bash runtime/install-assets.sh
 - 沙盒隔离：0.9.0 实现 Landlock 探测 + 自定义 PRoot runner；在 WSL（内核 6.18，Landlock 可用）用真实 rootfs + PRoot + 显式 loader 授权验证：workspace-write 下工作区写入成功，工作区外与 `/root/.dsh` 写入被拒，`/proc`、`/dev/urandom` 可读，Node crypto 可运行；read-only 下工作区与 `/tmp` 写入被拒、工作区可读；未授权 loader 时复现 `exec failed: Permission denied`，加入后通过。Android 15 模拟器只验证了探测失败（SIGSYS exit 159）→ 自动回退 `danger-full-access`，App 未崩溃；**2026-12-29 用户 vivo 真机 dsh.log 显示 `sandbox: landlock=available (landlock: fully enforced); permissionMode=workspace-write`，沙盒探测与默认启动模式已在真机生效**；实际 bash 写入隔离与文件工具测试待补证。
 - 无障碍自动恢复：0.9.1 在 Android 15 x86_64 模拟器实测——先 `pm grant WRITE_SECURE_SETTINGS` 并在设置页开启自动恢复；`am force-stop` 后系统把 `enabled_accessibility_services` 清成 null、`accessibility_enabled=0`；重新打开 DSH Lite 后 keeper 写回 `com.dshlite.preview/com.dshlite.preview.DshAccessibilityService`、置 `accessibility_enabled=1`，`dumpsys accessibility` 显示服务已绑定，`accessibility.log` 有 `keeper: re-added ...`。撤销权限后设置页显示“已开启但缺少系统设置权限”，授权弹窗显示 ADB 命令和 Shizuku 未运行提示，App 不崩溃。**Shizuku 一键授予的真机流程未实测**（编译打包通过；需设备已启动 Shizuku）。对照 DSH Go 源码：其 `A11yKeeper` 同样依赖 `WRITE_SECURE_SETTINGS`（Shizuku / 自连 ADB / root 授予）且仅在其手机操控总开关开启时自动写回/重绑；0.9.1 因手机操控总开关按设计不持久化，改用独立默认关闭的持久偏好作为同意开关。
 - vivo V2546A / Android 17 (SDK 37) 用户诊断（2026-12-29）：无障碍诊断显示 `accessibility_enabled=1`，原始列表为完整格式，`inSettingsList=true`、`reportedByManager=true`、`instance!=null=true`、`AccessibilityManager.isEnabled=true`；`accessibility.log` 末尾多次出现 `service connected` 后 0.5–1 秒内 `service unbound`/`service destroyed`，9–18 秒后再次 `service connected`；该片段无 `keeper:` 行。`dsh.log` 中 `sandbox: landlock=available (landlock: fully enforced); permissionMode=workspace-write`，说明 Android 17 真机 Landlock 可用。待用户确认自动恢复开关/权限与失败时刻的开关表现，再定下一步。
+- 0.9.2 验证：`assembleArm64Release` / `assembleX64Release` 成功，APK versionCode 17 / versionName 0.9.2，`aapt2 dump badging` 无 `application-debuggable`（release 不可调试），签名证书 SHA-256 与之前相同（`15756aaf...9194fae`），可覆盖安装旧版保留数据。Android 15 x86_64 模拟器安装 release x64 后正常启动引擎与前台服务；`dumpsys accessibility` 显示绑定服务 `capabilities=161`、`notificationTimeout=0`、事件类型含 `TYPE_VIEW_TEXT_CHANGED|TYPE_WINDOW_STATE_CHANGED|TYPE_WINDOW_CONTENT_CHANGED|TYPE_VIEW_SCROLLED|TYPE_VIEW_TEXT_SELECTION_CHANGED|TYPE_WINDOWS_CHANGED`；诊断显示“构建类型：release（不可调试）”，`受限设置状态` 在模拟器上为 `未知（mode=null）`（未崩溃）。真机手动授权效果待用户测试。
 - 不包含 Shizuku / ADB。
 
 ## 9. 待办 / 路线图
@@ -181,7 +183,7 @@ bash runtime/install-assets.sh
 - **V2 安全深化**：更多敏感应用/关键词规则、每个应用的策略、审计导出、操作确认的更多选项；按真机反馈调整。
 - **Shizuku / ADB**（可选增强）：需用户明确授权并纳入统一审计/确认。
 - **沙盒真机验证**：用户 vivo 真机日志已确认 Landlock 可用且启动模式为 `workspace-write`；继续验证会话内 bash 写工作区成功、写到工作区外 / `/root/.dsh` 被拒，以及文件工具围栏和旧会话权限切换。
-- **自动恢复真机验证**：在 vivo 上先通过 Shizuku 或 ADB 授予 `WRITE_SECURE_SETTINGS`，开启“自动恢复无障碍”，再强制停止 App / 重新打开验证；如 Shizuku 一键授权失败，检查 Shizuku 是否运行、是否允许本应用、UserService 是否被系统限制（可先用 ADB 命令）。如厂商策略阻止写回，保留该开关默认关闭并说明。
+- **手动开启无障碍验证（当前优先，vivo V2546A / Android 17）**：用户已明确暂不研究自动恢复。安装 0.9.2 release APK（同一签名覆盖安装，不启用自动恢复），在系统设置手动开启无障碍，然后杀掉进程/重新打开，再手动开启；观察是否仍出现 connected 后 0.5–1 秒 unbound。提供当时的无障碍诊断（新增构建类型、受限设置 appop/packageSource）和 `dumpsys accessibility` 的 Bound/Enabled/Binding/Crashed services。若仍失败，转向 Android 17 系统侧（受限设置/增强确认、厂商反欺诈/清单、服务配置差异），不再以短格式或自动恢复解释。
 - **运行时独立更新**：不随 App 升级也能更新 DSH；工作区导入导出。
 - **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
 - **体积与启动优化**；更多只读信息字段（图片内容等，按需授权）。
@@ -194,6 +196,7 @@ bash runtime/install-assets.sh
 - 保持官方 DSH Web UI，不重写聊天界面；壳层只做生命周期、导航、文件传输、权限与设备工具。
 - 审批恢复为 ask，但完全访问语义与桌面一致（不弹审批）；沙盒按设备能力自动启用（Landlock），不可用时回退完全访问并明确告知；只限制文件写入，不夸大隔离范围。
 - 无障碍自动恢复采用显式、默认关闭的持久开关（不改“手机操控总开关不持久化”的设计），需一次性授予 `WRITE_SECURE_SETTINGS`；开启后会自动覆盖用户在系统设置里对无障碍的关闭操作，必须在 App 内关闭；强制停止后靠重新打开 App 恢复（与 DSH Go 相同）。
+- 从 0.9.2 起 GitHub Release APK 使用 release（不可调试）构建，与 DSH Go 的发布形态一致；签名密钥不变、targetSdk 仍为 28；CI 继续构建 debug APK 作为开发/检查产物。
 - 用户数据独立于运行时，重建运行时不触碰用户数据；首次升级自动迁移。
 - 手机操控默认关闭、总开关不持久化、每次动作原生确认、敏感界面拦截、不可自我操控、审计日志。
 - 悬停确认窗采用 `TYPE_APPLICATION_OVERLAY`（后台启动 Activity 受限）。

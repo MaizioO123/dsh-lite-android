@@ -21,6 +21,7 @@ import java.util.Locale
  */
 class DshAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
+        super.onServiceConnected()
         instance = this
         log(
             "service connected capabilities=${runCatching { serviceInfo?.capabilities }.getOrNull()} " +
