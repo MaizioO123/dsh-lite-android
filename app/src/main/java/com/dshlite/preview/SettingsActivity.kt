@@ -834,10 +834,10 @@ class SettingsActivity : Activity() {
                     DataBackup.export(this, out, UserData.rootDir(this))
                 }
                 val restart = dataOpRestart
-                finishDataOp(
-                    "用户数据已备份：${info.entries} 个文件、${info.symlinks} 个符号链接" +
-                        if (restart) "，正在启动引擎…" else ""
-                )
+                var message = "用户数据已备份：${info.entries} 个文件、${info.symlinks} 个符号链接"
+                if (info.dereferenced > 0) message += "，已展开 ${info.dereferenced} 个外部链接为文件"
+                if (info.skippedDangling > 0) message += "，跳过 ${info.skippedDangling} 个已失效的外部链接"
+                finishDataOp(message + if (restart) "，正在启动引擎…" else "")
             } catch (e: Throwable) {
                 finishDataOp("备份失败：${e.message ?: e.javaClass.simpleName}", true)
             }

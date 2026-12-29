@@ -14,8 +14,8 @@ android {
         minSdk = 26
         // Same as Termux / DSH Go: keep executing bundled binaries from app-private files allowed.
         targetSdk = 28
-        versionCode = 20
-        versionName = "0.10.0"
+        versionCode = 21
+        versionName = "0.10.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -253,6 +253,8 @@ object RuntimeInstaller {
         val runtime = runtimeDir(context)
         val target = rootfsDir(context)
         val backup = File(runtime, BACKUP_DIR)
+        val carried = RuntimeL2s.preserve(target, tmp)
+        if (carried > 0) log(context, "preserved $carried link-store files")
         if (backup.exists()) backup.deleteRecursively()
         if (target.exists()) {
             if (!target.renameTo(backup)) {
@@ -273,6 +275,8 @@ object RuntimeInstaller {
         val backup = File(runtime, BACKUP_DIR)
         val active = activeManifestFile(context)
         val oldManifest = runCatching { if (active.isFile) active.readText() else null }.getOrNull()
+        val carried = RuntimeL2s.preserve(target, tmp)
+        if (carried > 0) log(context, "preserved $carried link-store files")
         if (backup.exists()) backup.deleteRecursively()
         var oldMoved = false
         try {

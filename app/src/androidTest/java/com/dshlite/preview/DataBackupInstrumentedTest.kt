@@ -91,4 +91,41 @@ class DataBackupInstrumentedTest {
         assertTrue(failed)
         assertFalse(File(parent, "evil.txt").exists())
     }
+
+    @Test
+    fun externalSymlinkTargetIsExportedAsPortableFileContent() {
+        val root = File(parent, "userdata")
+        val dsh = File(root, "dsh").apply { mkdirs() }
+        File(root, "workspace").mkdirs()
+        File(dsh, "config.json").writeText("{\"ok\":true}")
+
+        val external = File(parent, "runtime/rootfs/root/.l2s").apply { mkdirs() }
+        val target = File(external, ".l2s.session.v4.jsonl.zstd.a4b4c609b5f3.tmp0001")
+            .apply { writeText("old session bytes") }
+        val sessionDir = File(dsh, "sessions/project/session-1").apply { mkdirs() }
+        val link = File(sessionDir, "session.v4.jsonl.zstd")
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        val dangling = File(sessionDir, "missing-link")
+        Files.createSymbolicLink(dangling.toPath(), File(external, "does-not-exist").toPath())
+
+        val zipFile = File(parent, "external-link-backup.zip")
+        val info = zipFile.outputStream().use { out ->
+            DataBackup.export(context, out, root)
+        }
+        assertEquals(2, info.entries)
+        assertEquals(0, info.symlinks)
+        assertEquals(1, info.dereferenced)
+        assertEquals(1, info.skippedDangling)
+
+        // The backup must not depend on the runtime that supplied the bytes.
+        assertTrue(target.delete())
+        val restoredRoot = File(parent, "restored-external-userdata")
+        val restored = DataBackup.restore(zipFile, restoredRoot)
+        assertEquals(2, restored.entries)
+        val restoredFile = File(restoredRoot, "dsh/sessions/project/session-1/session.v4.jsonl.zstd")
+        assertTrue(restoredFile.isFile)
+        assertFalse(Files.isSymbolicLink(restoredFile.toPath()))
+        assertEquals("old session bytes", restoredFile.readText())
+        assertFalse(File(restoredRoot, "dsh/sessions/project/session-1/missing-link").exists())
+    }
 }

@@ -18,6 +18,7 @@ import org.tukaani.xz.LZMA2Options
 import org.tukaani.xz.XZOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -119,6 +120,21 @@ class RuntimePackInstrumentedTest {
             // manifest hash decides success/failure.
             xz
         }
+        // Simulate DSH userdata holding a PRoot link2symlink link into the
+        // old runtime's link store. Importing a pack must keep it resolvable.
+        val oldTarget = File(
+            RuntimeInstaller.rootfsDir(fake),
+            "root/.l2s/.l2s.session.v4.jsonl.zstd.0123456789ab.tmp0001",
+        ).apply {
+            parentFile!!.mkdirs()
+            writeText("old session bytes")
+        }
+        val oldRootfs = RuntimeInstaller.rootfsDir(fake)
+        File(oldRootfs, ".complete").writeText("old-runtime")
+        val userLink = File(fake.filesDir, "userdata/dsh/sessions/project/session-1/session.v4.jsonl.zstd")
+        userLink.parentFile!!.mkdirs()
+        Files.createSymbolicLink(userLink.toPath(), oldTarget.toPath())
+
         val (goodZip, goodSpec) = createPack("good", rootfs)
         val installed = RuntimeInstaller.importRuntimeZip(fake, goodZip, {})
         assertEquals("good", installed.dshVersion)
@@ -126,6 +142,9 @@ class RuntimePackInstrumentedTest {
         assertTrue(RuntimeInstaller.isReady(fake))
         assertTrue(RuntimeInstaller.isImportedRuntime(fake))
         assertTrue(File(RuntimeInstaller.rootfsDir(fake), "opt/node/bin/node").isFile)
+        val newTarget = File(RuntimeInstaller.rootfsDir(fake), "root/.l2s/${oldTarget.name}")
+        assertEquals("old session bytes", newTarget.readText())
+        assertEquals("old session bytes", userLink.readText())
 
         val (badZip, _) = createPack("bad", rootfs, corruptHash = true)
         try {

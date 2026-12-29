@@ -22,6 +22,11 @@ import java.util.zip.ZipOutputStream
  * Symlinks and the executable bit are recorded in the manifest because a ZIP
  * stream alone cannot preserve them; restore only accepts symlinks that stay
  * inside the restored tree. Paths are validated against ZipSlip traversal.
+ *
+ * A symlink that points outside the userdata tree (notably PRoot's .l2s
+ * hard-link store inside the runtime rootfs) cannot be restored as a link:
+ * it would depend on a runtime that may later be replaced. If its target
+ * exists, export the target's actual bytes under the link path instead.
  */
 object DataBackup {
     private const val MANIFEST = "dsh-lite-backup.json"
@@ -35,6 +40,8 @@ object DataBackup {
         val entries: Int,
         val symlinks: Int,
         val executables: Int,
+        val dereferenced: Int = 0,
+        val skippedDangling: Int = 0,
     )
 
     private fun oldDir(root: File): File = File(root.parentFile, root.name + OLD_SUFFIX)
@@ -65,6 +72,9 @@ object DataBackup {
         val written = intArrayOf(0)
         val symlinkCount = intArrayOf(0)
         val execCount = intArrayOf(0)
+        val dereferencedCount = intArrayOf(0)
+        val skippedCount = intArrayOf(0)
+        val rootBase = root.canonicalFile.toPath()
         val createdAt = Instant.now().toString()
         val appVersion = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
@@ -74,8 +84,8 @@ object DataBackup {
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("workspace/"))
             zip.closeEntry()
-            addTree(zip, dsh, "dsh", symlinks, executables, written, symlinkCount, execCount)
-            addTree(zip, workspace, "workspace", symlinks, executables, written, symlinkCount, execCount)
+            addTree(zip, dsh, "dsh", rootBase, symlinks, executables, written, symlinkCount, execCount, dereferencedCount, skippedCount)
+            addTree(zip, workspace, "workspace", rootBase, symlinks, executables, written, symlinkCount, execCount, dereferencedCount, skippedCount)
             val manifest = JSONObject().apply {
                 put("format", FORMAT)
                 put("createdAt", createdAt)
@@ -83,23 +93,31 @@ object DataBackup {
                 put("includesWorkspace", true)
                 put("symlinks", symlinks)
                 put("executables", executables)
+                put("dereferencedSymlinks", dereferencedCount[0])
+                put("skippedDanglingSymlinks", skippedCount[0])
             }.toString(2)
             zip.putNextEntry(ZipEntry(MANIFEST))
             zip.write(manifest.toByteArray(Charsets.UTF_8))
             zip.closeEntry()
         }
-        return Info(createdAt, appVersion, written[0], symlinkCount[0], execCount[0])
+        return Info(
+            createdAt, appVersion, written[0], symlinkCount[0], execCount[0],
+            dereferencedCount[0], skippedCount[0],
+        )
     }
 
     private fun addTree(
         zip: ZipOutputStream,
         dir: File,
         prefix: String,
+        rootBase: Path,
         symlinks: JSONObject,
         executables: JSONArray,
         written: IntArray,
         symlinkCount: IntArray,
         execCount: IntArray,
+        dereferencedCount: IntArray,
+        skippedCount: IntArray,
     ) {
         val children = dir.listFiles()?.sortedBy { it.name } ?: return
         for (child in children) {
@@ -107,31 +125,104 @@ object DataBackup {
             val path = child.toPath()
             if (Files.isSymbolicLink(path)) {
                 val target = runCatching { Files.readSymbolicLink(path).toString() }.getOrNull() ?: continue
-                symlinks.put(rel, target)
-                symlinkCount[0]++
+                val rawPath = Paths.get(target)
+                val resolved = (if (rawPath.isAbsolute) rawPath else child.parentFile.toPath().resolve(rawPath))
+                    .normalize()
+                val inside = resolved.startsWith(rootBase)
+                val stored = if (rawPath.isAbsolute) {
+                    child.parentFile.toPath().relativize(resolved).toString()
+                } else {
+                    target
+                }
+                if (Files.exists(resolved)) {
+                    if (inside) {
+                        // Absolute in-tree links are rewritten relative so a
+                        // backup can be restored at a different location.
+                        symlinks.put(rel, stored)
+                        symlinkCount[0]++
+                    } else {
+                        if (addDereferenced(
+                            zip, resolved.toFile(), rel, rootBase, symlinks, executables,
+                            written, symlinkCount, execCount, dereferencedCount, skippedCount,
+                        )) dereferencedCount[0]++
+                    }
+                } else if (inside) {
+                    symlinks.put(rel, stored)
+                    symlinkCount[0]++
+                } else {
+                    // A dangling external link cannot be made portable. Do
+                    // not emit an absolute link that restore must reject; keep
+                    // a count so callers can tell the user bytes were skipped.
+                    skippedCount[0]++
+                }
                 continue
             }
             if (child.isDirectory) {
                 zip.putNextEntry(ZipEntry("$rel/"))
                 zip.closeEntry()
-                addTree(zip, child, rel, symlinks, executables, written, symlinkCount, execCount)
+                addTree(
+                    zip, child, rel, rootBase, symlinks, executables, written,
+                    symlinkCount, execCount, dereferencedCount, skippedCount,
+                )
             } else if (child.isFile) {
-                zip.putNextEntry(ZipEntry(rel))
-                child.inputStream().use { input ->
-                    val buf = ByteArray(256 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        zip.write(buf, 0, n)
-                    }
-                }
-                zip.closeEntry()
-                written[0]++
-                if (runCatching { (Os.stat(child.absolutePath).st_mode and 0x49) != 0 }.getOrDefault(false)) {
-                    executables.put(rel)
-                    execCount[0]++
-                }
+                addFile(zip, child, rel, executables, written, execCount)
             }
+        }
+    }
+
+    /** Export an external symlink target's bytes under the link's path. */
+    private fun addDereferenced(
+        zip: ZipOutputStream,
+        target: File,
+        rel: String,
+        rootBase: Path,
+        symlinks: JSONObject,
+        executables: JSONArray,
+        written: IntArray,
+        symlinkCount: IntArray,
+        execCount: IntArray,
+        dereferencedCount: IntArray,
+        skippedCount: IntArray,
+    ): Boolean {
+        if (target.isDirectory) {
+            zip.putNextEntry(ZipEntry("$rel/"))
+            zip.closeEntry()
+            addTree(
+                zip, target, rel, rootBase, symlinks, executables, written,
+                symlinkCount, execCount, dereferencedCount, skippedCount,
+            )
+            return true
+        } else if (target.isFile) {
+            addFile(zip, target, rel, executables, written, execCount)
+            return true
+        } else {
+            skippedCount[0]++
+            return false
+        }
+    }
+
+    private fun addFile(
+        zip: ZipOutputStream,
+        file: File,
+        rel: String,
+        executables: JSONArray,
+        written: IntArray,
+        execCount: IntArray,
+    ) {
+        zip.putNextEntry(ZipEntry(rel))
+        file.inputStream().use { input ->
+            val buf = ByteArray(256 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                zip.write(buf, 0, n)
+            }
+        }
+        zip.closeEntry()
+        written[0]++
+        if (runCatching { (Os.stat(file.absolutePath).st_mode and 0x49) != 0 }.getOrDefault(false)) {
+            executables.put(rel)
+            execCount[0]++
         }
     }
 
