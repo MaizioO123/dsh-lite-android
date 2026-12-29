@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.6.0**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.7.0**。
 
 ## 截图
 
@@ -26,7 +26,7 @@
 - **官方 Web UI**：`dsh --profile web` 只监听 `127.0.0.1`，系统 WebView 全屏加载官方界面；会话、模型设置、登录、流式输出都走官方实现。
 - **运行时与用户数据分离**：运行时只读地放在 `files/runtime/rootfs`；DSH 用户数据在 `files/userdata/dsh`（绑定到 `/root/.dsh`，含配置、凭据、会话）与 `files/userdata/workspace`（绑定到 `/root/workspace`）。升级时会自动把旧版位于 rootfs 内的数据迁移出来；重建 / 升级运行时只替换运行时目录，不动用户数据。运行时切换采用“完整解压 → rename 原子切换”，失败或中断可回滚 / 恢复。
 - **WebView 文件上传**：`<input type=file>` 通过系统文件选择器选取，支持 accept 类型与多选，取消不会卡住页面。
-- **WebView 文件下载**：下载时弹出系统“另存为”（SAF）选择器，无需存储权限；支持 HTTP(S)（带 Cookie、User-Agent、Content-Disposition 文件名）、Blob、Data URL 与 content URI。内联 Blob/Data URL 上限 50 MB，失败时删除未完成的文件并提示。
+- **WebView 文件下载**：下载时弹出系统“另存为”（SAF）选择器，无需存储权限；支持 HTTP(S)（带 Cookie、User-Agent、Content-Disposition 文件名）、Blob、Data URL 与 content URI。HTTP(S) / content URI 由前台下载服务写入，通知栏显示进度并支持取消，取消/失败会删除未完成的文件。Blob 按 1 MB 分块从页面读出，不再有 50 MB 限制；Data URL 分块解码；正式保存阶段均显示通知进度、可取消（准备临时文件的阶段只显示 Toast）。
 - **只读设备工具（MCP）**：原生 Kotlin 在 `127.0.0.1` 起 MCP 服务，DSH 侧用配置接入 `@deepseek-ai/dsh-mcp-client`。共 13 个只读工具：`device_info`（品牌/型号、Android 版本/SDK、ABI、屏幕分辨率/密度/刷新率、CPU 核心数与型号、内核版本、传感器、电量/充电状态/温度、存储、内存、网络、亮屏、开机时长、语言、时区、App 版本）、`installed_apps`、`notifications`、`usage_stats`、`clipboard`、`shared_files`、`photos`、`contacts_search`、`calendar_events`、`location`、`sms_search`、`call_log`、`system_info_permissions`。
 - **数据权限**：设置页新增“数据权限”区，默认全部关闭。每个工具调用前实时检查对应权限，未授权时不返回任何数据并给出明确指引；同时（同一项 10 分钟内最多一次）发一条本地提醒通知，点击直达设置页对应项。授权前会先弹说明，再由你决定授权：
   - 应用通知（Android 13+ 的授权提醒与前台服务通知）
@@ -42,10 +42,12 @@
   - 通话记录（`READ_CALL_LOG`；按天数查询，限制条数）
   撤销授权后工具立即失效；通过工具读取的数据会随对话发送给模型提供方。
 - **基础生命周期**：前台服务常驻通知（打开 / 停止）、启动失败页、查看运行日志、重试；日志中的入口 token 会脱敏。
+- **保活与自动恢复**：引擎运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止引擎自动释放）；引擎异常退出后等待 3 秒自动重启一次（仍失败才报错），每次手动启动会重置。设置页提供按厂商 ROM 提示的“后台保活指引”。
 - **工具审批**：恢复了 DSH 的审批策略（`ask`）；沙箱隔离仍暂缓启用，工具在 PRoot 内以完全访问模式运行，但新会话的敏感工具调用会走官方审批卡片。
-- **极简设置与运维页**：查看运行时状态、版本与用户数据位置、启动 / 停止 / 重启引擎、重建运行时（只替换运行时，用户数据独立保留）、查看 / 复制 / 分享日志、电池优化设置入口。可从应用内加载页、通知栏“设置”或长按应用图标的“运行状态”快捷方式进入。
+- **极简设置与运维页**：查看运行时状态、版本与用户数据位置、启动 / 停止 / 重启引擎、重建运行时（只替换运行时，用户数据独立保留）、保持唤醒开关与后台保活指引、查看 / 复制 / 分享日志、电池优化设置入口。可从应用内加载页、通知栏“设置”或长按应用图标的“运行状态”快捷方式进入。
 - **返回键适配**：Android 返回键按界面层级逐层返回（弹窗 / 菜单 → 左侧抽屉 → 右侧面板 → 插件设置子页 → 全局面板 → 会话），主界面才退回桌面。
 - **启动页跟随外观设置**：原生加载 / 解压页和 WebView 底色会读取 DSH 的 `ui-theme.preference`（dark / light / system）；选深色后重启不再出现白色启动页，选 system 时跟随 Android 系统深色模式。
+- **移动端交互细节**：软键盘使用 `adjustResize`（实测输入框不被遮挡）；旋转屏幕保留 WebView 状态并重新布局；DSH 界面主题变化时实时同步状态栏 / 导航栏颜色和 WebView 底色；手机宽度下官方界面按 viewport 自适应，无横向溢出。
 - **持久化**：运行时与用户数据分开保存在 App 私有目录，强杀重开不重复解压；重建运行时不影响用户数据。
 
 支持 **arm64-v8a**（手机 / 平板）与 **x86_64**（模拟器）两种 ABI，Release 提供两个独立安装包。
@@ -56,7 +58,10 @@
 - **沙箱隔离仍关闭**：为绕过 PRoot 下不可用的 bwrap/Landlock，当前版本启动 DSH 时设置 `DSH_PERMISSION_MODE=danger-full-access`；审批策略已恢复为 `ask`（新会话生效；旧会话若保留了旧的 `never` 策略，可在会话权限选择器里切换一次）。
 - 用户数据目录为 `files/userdata/dsh` 与 `files/userdata/workspace`，启动时通过 PRoot bind 回 `/root/.dsh` 与 `/root/workspace`；重建运行时只替换 `files/runtime`，不保留 guest 临时文件。
 - 通知监听只能看到开启之后收到的新通知；相册只返回图片元数据，不返回图片内容；共享文件只读文本文件，不能写入/删除；剪贴板在 App 后台时系统禁止读取。
-- 还没实现：手机端布局微调、软键盘 / 旋转细节。
+- 自动重启每次手动启动只尝试一次（自动重启后再次崩溃会停在错误页）。
+- 厂商 ROM 的后台策略差异很大，WakeLock 不能保证进程不被杀；仍需按设置页指引逐项设置。
+- 下载不支持断点续传；Blob/Data URL 的“准备临时文件”阶段没有通知进度和取消，正式开始保存后才有。
+- 手机端布局主要依赖官方 DSH Web UI 的自适应，壳层已完成键盘 / 旋转 / 安全区 / 主题同步；如需进一步微调需按具体页面反馈。
 - 联系人必须提供关键词；短信/通话记录只按时间范围或关键词返回有限条数；定位只在 App 前台可用。
 - 不包含手机操控、无障碍、Shizuku/ADB。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
@@ -65,7 +70,7 @@
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.6.0-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.7.0-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
@@ -131,7 +136,7 @@ docs/                        GitHub Pages 宣传页与截图
 
 ## 路线图
 
-- 软键盘 / 旋转 / 返回键细节、手机布局微调
+- 手机端更多体验细节（按真机反馈）
 - **V2（另行评估）**：手机操控（无障碍读屏/截图/点击/输入/启动应用），Shizuku/ADB 可选，以及通知/联系人/短信/文件等需额外授权的信息读取
 
 ## 许可证与致谢

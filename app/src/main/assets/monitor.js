@@ -32,5 +32,25 @@
       }
     }, true);
   }
+  // Keep Android's status/navigation bars in sync with the DSH UI theme.
+  if (!window.__dshLiteThemeHook) {
+    window.__dshLiteThemeHook = true;
+    var lastDark = null;
+    function reportTheme() {
+      var el = document.body || document.documentElement;
+      if (!el) return;
+      var m = (getComputedStyle(el).backgroundColor || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+      if (!m) return;
+      if (m[4] !== undefined && parseFloat(m[4]) < 0.5) return;
+      var lum = (0.2126 * (+m[1]) + 0.7152 * (+m[2]) + 0.0722 * (+m[3])) / 255;
+      var dark = lum < 0.5;
+      if (dark !== lastDark) {
+        lastDark = dark;
+        if (window.DSHLiteUI) window.DSHLiteUI.setDark(dark);
+      }
+    }
+    window.setInterval(reportTheme, 1500);
+    reportTheme();
+  }
   return 'session monitor ready';
 })()

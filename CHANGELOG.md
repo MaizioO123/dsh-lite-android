@@ -1,5 +1,26 @@
 # 更新日志
 
+## [0.7.0] - 2026-12-29
+
+> 保活与自动重启、下载进度/取消与大文件支持、键盘/旋转/主题同步等交互细节；CI 升级到 Node 24 版本的 actions。
+
+### 新增 / 变更
+- `DshService`：引擎运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止 / 退出时释放）；新增 `ACTION_SYNC_WAKE` 立即同步开关。
+- 引擎异常退出后等待 3 秒自动重启一次；自动重启后仍失败才进入错误页并显示原因；每次手动启动重置计数；日志记录异常退出与自动重启。
+- 设置页新增“保持唤醒（运行期间）”开关、“后台保活指引”（按厂商给出自启动 / 后台运行建议）。
+- 新增 `DownloadService` 前台下载服务：HTTP(S) / content URI / 本地临时文件 → SAF 目标，通知栏显示进度（百分比与大小；未知长度显示不确定进度），通知动作可取消；取消与失败通过 `DocumentsContract.deleteDocument` 删除未完成文件。
+- WebView 下载：HTTP(S) / content URI 交给 `DownloadService`；Blob 改为 1 MB 分块经 JS Bridge 写入临时文件，取消 50 MB 限制；Data URL 分块解码；准备阶段 Toast，正式保存阶段通知进度 + 取消；同一时间只允许一个下载。
+- 交互：MainActivity 在 `onConfigurationChanged` 重新布局（旋转保留 WebView 状态）；JavaScript 监测 DSH 界面深浅色并同步状态栏 / 导航栏 / WebView 底色；确认 `adjustResize` 下软键盘不遮挡输入框；手机宽度下官方 UI 无横向溢出。
+- CI：`actions/checkout@v7`、`actions/setup-java@v6`、`actions/setup-node@v7`、`gradle/actions/setup-gradle@v6`、`actions/upload-artifact@v7`，消除 Node 20 与 setup-java v4 弃用警告。
+
+### 验证
+- Android 15 x86_64 模拟器：`dumpsys power` 确认运行期间持有 `DSH Lite:engine` PARTIAL_WAKE_LOCK，设置页关闭后释放、重新开启后恢复。
+- 杀掉 node 进程后日志出现 `auto-restart in 3s`，约 3 秒后重新启动并就绪；再次杀掉后不再自动重启，设置页显示“自动重启后仍失败”。
+- 8 MB HTTP 下载：通知显示进度（观察到 82%，6.6 MB / 8.0 MB），完成后文件 8,388,608 字节；取消下载后服务停止且未完成文件被删除。
+- 3 MB Blob 分块下载：文件 3,145,728 字节，MD5 与预期一致；Data URL 下载内容正确。
+- 键盘：软键盘弹出后 WebView 视口高度从 1224 降到 888 CSS px，底部输入框随之上移且可见；横屏下输入内容保留；手机宽度（393 CSS px）下 DSH UI `scrollWidth == innerWidth`。
+- 主题：页面背景改为浅色/深色后，状态栏背景分别同步为白色 / `#111318`。
+
 ## [0.6.0] - 2026-12-29
 
 > 运行时与用户数据分离、可靠切换；WebView 文件上传与下载选择器。

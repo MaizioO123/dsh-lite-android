@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Environment
 import android.os.IBinder
+import android.os.PowerManager
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
@@ -29,6 +30,9 @@ class DshService : Service() {
     private var mcpServer: DeviceInfoMcpServer? = null
     @Volatile private var stopping = false
     @Volatile private var lastUrl: String? = null
+    @Volatile private var autoRestartUsed = false
+    @Volatile private var engineGeneration = 0
+    private var wakeLock: PowerManager.WakeLock? = null
     private val logLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -43,12 +47,17 @@ class DshService : Service() {
             stopping = true
             thread(name = "dsh-stop") {
                 stopEngine()
+                releaseWakeLock()
                 EngineState.phase = "stopped"
                 EngineState.status = "已停止"
                 EngineState.url = null
                 stopForeground(true)
                 stopSelf()
             }
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_SYNC_WAKE) {
+            syncWakeLock()
             return START_NOT_STICKY
         }
 
@@ -58,11 +67,14 @@ class DshService : Service() {
             EngineState.status = "DSH 运行中"
             EngineState.error = null
             lastUrl?.let { EngineState.url = it }
+            syncWakeLock()
             updateNotification("DSH 运行中 · 点击打开界面")
             return START_NOT_STICKY
         }
 
         stopping = false
+        autoRestartUsed = false
+        engineGeneration++
         EngineState.resetForStart()
         startForeground(NOTIF_ID, buildNotification("正在启动 DSH 引擎…"))
         thread(name = "dsh-engine") { runEngine() }
@@ -80,6 +92,8 @@ class DshService : Service() {
 
     private fun runEngine() {
         val logFile = logFile()
+        val generation = engineGeneration
+        acquireWakeLockIfEnabled()
         try {
             val rootfs = RuntimeInstaller.rootfsDir(this)
             if (!RuntimeInstaller.isReady(this)) throw IllegalStateException("运行时尚未准备完成")
@@ -176,7 +190,7 @@ class DshService : Service() {
                                     val base = match.groupValues[1]
                                     val parsedPort = match.groupValues[2].toIntOrNull() ?: port
                                     val token = match.groupValues[3]
-                                    thread(name = "dsh-ready") { waitForPort(parsedPort, base, token, logFile) }
+                                    thread(name = "dsh-ready") { waitForPort(parsedPort, base, token, logFile, generation) }
                                 }
                             }
                         }
@@ -207,23 +221,37 @@ class DshService : Service() {
             outThread.join(1500)
             errThread.join(1500)
             if (!stopping) {
-                EngineState.phase = "error"
-                EngineState.error = "DSH 引擎已退出 (exit=$exit)"
                 appendLog(logFile, "engine exited code=$exit")
+                if (!tryAutoRestart("exit=$exit")) {
+                    EngineState.phase = "error"
+                    EngineState.error = if (autoRestartUsed) {
+                        "DSH 引擎异常退出，自动重启后仍失败 (exit=$exit)"
+                    } else {
+                        "DSH 引擎已退出 (exit=$exit)"
+                    }
+                }
             }
         } catch (e: Exception) {
-            EngineState.phase = "error"
-            EngineState.error = "启动失败: ${e.message}"
             appendLog(logFile, "launch failed: ${e.stackTraceToString()}")
+            if (!stopping && !tryAutoRestart("launch failed: ${e.message}")) {
+                EngineState.phase = "error"
+                EngineState.error = "启动失败: ${e.message}"
+            } else if (stopping) {
+                EngineState.phase = "error"
+                EngineState.error = "启动失败: ${e.message}"
+            }
         } finally {
             mcpServer?.stop()
             mcpServer = null
+            releaseWakeLock()
         }
     }
 
-    private fun waitForPort(port: Int, base: String, token: String, logFile: File) {
+    private fun waitForPort(port: Int, base: String, token: String, logFile: File, generation: Int) {
         val deadline = System.currentTimeMillis() + PORT_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline && !stopping && process?.isAlive == true) {
+        while (System.currentTimeMillis() < deadline && !stopping &&
+            generation == engineGeneration && process?.isAlive == true
+        ) {
             if (canConnect(port)) {
                 lastUrl = "$base?token=$token"
                 EngineState.url = lastUrl
@@ -236,12 +264,64 @@ class DshService : Service() {
             }
             Thread.sleep(250)
         }
-        if (!stopping) {
+        if (!stopping && generation == engineGeneration) {
             EngineState.phase = "error"
             EngineState.error = "端口 $port 未在限定时间内就绪"
             appendLog(logFile, "port readiness timeout")
             process?.let { killProcessTree(it) }
         }
+    }
+
+    private fun tryAutoRestart(reason: String): Boolean {
+        if (stopping || autoRestartUsed) return false
+        autoRestartUsed = true
+        val logFile = logFile()
+        appendLog(logFile, "engine abnormal exit ($reason); auto-restart in 3s")
+        EngineState.phase = "starting"
+        EngineState.status = "引擎异常退出，3 秒后自动重启…"
+        EngineState.error = null
+        EngineState.url = null
+        lastUrl = null
+        updateNotification("引擎异常退出，3 秒后自动重启…")
+        val generation = engineGeneration
+        thread(name = "dsh-auto-restart") {
+            var waited = 0
+            while (waited < 3000 && !stopping && generation == engineGeneration) {
+                Thread.sleep(200)
+                waited += 200
+            }
+            if (!stopping && generation == engineGeneration) {
+                appendLog(logFile, "auto-restarting engine")
+                runEngine()
+            }
+        }
+        return true
+    }
+
+    private fun keepAwakeEnabled(): Boolean =
+        getSharedPreferences(DataPermissions.PREFS, MODE_PRIVATE)
+            .getBoolean(PREF_KEEP_AWAKE, true)
+
+    private fun acquireWakeLockIfEnabled() {
+        if (!keepAwakeEnabled()) return
+        val existing = wakeLock
+        if (existing != null && existing.isHeld) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DSH Lite:engine")
+        lock.setReferenceCounted(false)
+        runCatching { lock.acquire() }
+        wakeLock = lock
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock
+        wakeLock = null
+        runCatching { if (lock != null && lock.isHeld) lock.release() }
+    }
+
+    private fun syncWakeLock() {
+        val live = process?.isAlive == true && !stopping
+        if (keepAwakeEnabled() && live) acquireWakeLockIfEnabled() else releaseWakeLock()
     }
 
     private fun killProcessTree(p: Process) {
@@ -276,6 +356,7 @@ class DshService : Service() {
         mcpServer = null
         lastUrl = null
         EngineState.url = null
+        releaseWakeLock()
     }
 
     private fun writeWebPatch(rootfs: File, port: Int, token: String) {
@@ -409,6 +490,8 @@ class DshService : Service() {
     companion object {
         const val ACTION_START = "com.dshlite.preview.action.START"
         const val ACTION_STOP = "com.dshlite.preview.action.STOP"
+        const val ACTION_SYNC_WAKE = "com.dshlite.preview.action.SYNC_WAKE"
+        const val PREF_KEEP_AWAKE = "keep_awake"
         private const val CHANNEL_ID = "dsh_engine"
         private const val NOTIF_ID = 1
         private const val TAG = "DshService"

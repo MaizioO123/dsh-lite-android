@@ -27,6 +27,7 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 
 /**
  * Minimal runtime operations page: status, start/stop/restart, rebuild runtime
@@ -37,6 +38,7 @@ class SettingsActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var versionText: TextView
     private lateinit var batteryText: TextView
+    private lateinit var wakeButton: Button
     private lateinit var scrollView: ScrollView
     private val permissionButtons = LinkedHashMap<String, Button>()
     private var pendingRuntimePermission: String? = null
@@ -177,6 +179,33 @@ class SettingsActivity : Activity() {
         column.addView(batteryButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        wakeButton = Button(this).apply {
+            textSize = 13f
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnClickListener { toggleKeepAwake() }
+        }
+        column.addView(wakeButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
+        val wakeNote = TextView(this).apply {
+            text = "保持唤醒会在引擎运行期间持有 PARTIAL_WAKE_LOCK，阻止 CPU 息屏休眠；会增加少量耗电，停止引擎时自动释放。"
+            textSize = 12f
+            setTextColor(sub)
+            setLineSpacing(0f, 1.25f)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        column.addView(wakeNote)
+        val guideButton = Button(this).apply {
+            text = "后台保活指引"
+            setOnClickListener { showKeepAliveGuide() }
+        }
+        column.addView(guideButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+
         val permissionTitle = TextView(this).apply {
             text = "数据权限"
             textSize = 18f
@@ -241,7 +270,7 @@ class SettingsActivity : Activity() {
     private fun refreshState() {
         val phase = when (EngineState.phase) {
             "running" -> "运行中" + if (EngineState.port > 0) "（端口 ${EngineState.port}）" else ""
-            "starting" -> "正在启动"
+            "starting" -> EngineState.status.ifEmpty { "正在启动" }
             "installing" -> EngineState.status.ifEmpty { "正在准备运行时…" }
             "error" -> "启动失败：${EngineState.error ?: "未知错误"}"
             "stopped" -> "已停止"
@@ -255,6 +284,9 @@ class SettingsActivity : Activity() {
         } else {
             "电池优化：未忽略（系统可能限制后台运行）"
         }
+        val keepAwake = getSharedPreferences(DataPermissions.PREFS, MODE_PRIVATE)
+            .getBoolean(DshService.PREF_KEEP_AWAKE, true)
+        wakeButton.text = "保持唤醒（运行期间）：${if (keepAwake) "已开启（点击关闭）" else "已关闭（点击开启）"}"
         for ((key, button) in permissionButtons) {
             val item = DataPermissions.item(key) ?: continue
             val newText = "${item.label}：${DataPermissions.statusLabel(this, key)}"
@@ -422,6 +454,52 @@ class SettingsActivity : Activity() {
             runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
                 .onFailure { Toast.makeText(this, "无法打开电池优化设置", Toast.LENGTH_SHORT).show() }
         }
+    }
+
+    private fun toggleKeepAwake() {
+        val prefs = getSharedPreferences(DataPermissions.PREFS, MODE_PRIVATE)
+        val newValue = !prefs.getBoolean(DshService.PREF_KEEP_AWAKE, true)
+        prefs.edit().putBoolean(DshService.PREF_KEEP_AWAKE, newValue).apply()
+        if (EngineState.phase == "running" || EngineState.phase == "starting") {
+            sendAction(DshService.ACTION_SYNC_WAKE)
+        }
+        refreshState()
+        Toast.makeText(
+            this,
+            if (newValue) "已开启保持唤醒：CPU 不会因息屏休眠，耗电会有所增加"
+            else "已关闭保持唤醒",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    private fun showKeepAliveGuide() {
+        val manufacturer = Build.MANUFACTURER.lowercase(Locale.ROOT)
+        val vendor = when {
+            manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco") ->
+                "小米 / Redmi / POCO：设置 → 应用设置 → 应用管理 → DSH Lite → 允许自启动 / 后台运行；最近任务下拉锁定；省电策略设为“无限制”。"
+            manufacturer.contains("huawei") || manufacturer.contains("honor") ->
+                "华为 / 荣耀：设置 → 应用 → 应用启动管理 → DSH Lite → 关闭自动管理，允许自启动、关联启动、后台活动；最近任务锁定。"
+            manufacturer.contains("oppo") || manufacturer.contains("oneplus") || manufacturer.contains("realme") ->
+                "OPPO / 一加 / realme：设置 → 应用管理 → DSH Lite → 耗电管理 / 允许后台运行 / 自启动；最近任务锁定。"
+            manufacturer.contains("vivo") || manufacturer.contains("iqoo") ->
+                "vivo / iQOO：设置 → 应用与权限 → 自启动 → 允许；电池 → 后台耗电管理 → 允许后台高耗电；最近任务锁定。"
+            manufacturer.contains("samsung") ->
+                "三星：设置 → 应用程序 → DSH Lite → 电池 → 不受限制；关闭“休眠应用”。"
+            else ->
+                "在系统设置中为 DSH Lite 开启自启动、允许后台运行，并在电池优化中设为“不受限制”；在最近任务中锁定 DSH Lite。"
+        }
+        val message = "不同厂商 ROM 的后台策略不同，建议：\n\n" +
+            "1. 在 DSH Lite 设置中点击“电池优化设置”并忽略电池优化。\n" +
+            "2. 允许通知（用于前台服务通知与授权提醒）。\n" +
+            "3. 保持唤醒默认开启，运行期间持有 PARTIAL_WAKE_LOCK。\n" +
+            "4. 允许自启动 / 后台运行，并在最近任务中锁定。\n\n" +
+            "$vendor\n\n" +
+            "注意：具体选项因系统版本和 ROM 而异；即使全部设置完成，系统仍可能回收进程。"
+        AlertDialog.Builder(this)
+            .setTitle("后台保活指引（${Build.MANUFACTURER}）")
+            .setMessage(message)
+            .setPositiveButton("知道了", null)
+            .show()
     }
 
     // ---- data permissions ----

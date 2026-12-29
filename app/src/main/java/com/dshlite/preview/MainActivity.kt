@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
@@ -34,16 +35,16 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
 import org.json.JSONTokener
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLDecoder
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var overlay: LinearLayout
     private lateinit var statusText: TextView
+    private lateinit var overlayTitle: TextView
     private lateinit var progress: ProgressBar
     private lateinit var buttonRow: LinearLayout
     private lateinit var retryButton: Button
@@ -55,6 +56,9 @@ class MainActivity : Activity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     @Volatile private var pendingDownload: PendingDownload? = null
     @Volatile private var pendingDownloadDest: Uri? = null
+    private var blobOutputStream: FileOutputStream? = null
+    @Volatile private var blobTempFile: File? = null
+    @Volatile private var blobBytes: Long = 0
     private data class PendingDownload(
         val url: String,
         val mime: String,
@@ -123,6 +127,7 @@ class MainActivity : Activity() {
         webView.settings.setSupportMultipleWindows(false)
         webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         webView.addJavascriptInterface(DownloadBridge(), "DSHLiteDownload")
+        webView.addJavascriptInterface(ThemeBridge(), "DSHLiteUI")
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
@@ -162,13 +167,13 @@ class MainActivity : Activity() {
         root.addView(overlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        val title = TextView(this).apply {
+        overlayTitle = TextView(this).apply {
             text = "DSH Lite"
             textSize = 22f
             setTextColor(if (startupDark) DARK_TEXT else LIGHT_TEXT)
             gravity = Gravity.CENTER
         }
-        overlay.addView(title)
+        overlay.addView(overlayTitle)
 
         statusText = TextView(this).apply {
             text = "准备中…"
@@ -301,7 +306,12 @@ class MainActivity : Activity() {
                 overlay.visibility = View.VISIBLE
                 progress.visibility = View.VISIBLE
                 buttonRow.visibility = View.GONE
-                statusText.text = "正在启动 DSH 引擎…\n（首次启动会创建配置并加载插件，可能需要一点时间）"
+                val base = EngineState.status.ifEmpty { "正在启动 DSH 引擎…" }
+                statusText.text = if (base.contains("正在启动 DSH 引擎")) {
+                    base + "\n（首次启动会创建配置并加载插件，可能需要一点时间）"
+                } else {
+                    base
+                }
             }
             "installing" -> {
                 overlay.visibility = View.VISIBLE
@@ -408,7 +418,7 @@ class MainActivity : Activity() {
         contentDisposition: String?,
         mimeType: String?,
     ) {
-        if (pendingDownload != null || pendingDownloadDest != null) {
+        if (DownloadService.isActive() || pendingDownload != null || pendingDownloadDest != null) {
             Toast.makeText(this, "请先完成当前下载", Toast.LENGTH_SHORT).show()
             return
         }
@@ -487,15 +497,19 @@ class MainActivity : Activity() {
     private fun startDownload(pending: PendingDownload, dest: Uri) {
         val url = pending.url
         when {
-            url.startsWith("blob:", true) -> fetchBlob(url)
-            url.startsWith("data:", true) ->
-                Thread({ saveDataUrl(pending, dest) }, "web-download").start()
+            url.startsWith("blob:", true) -> startBlobPrepare(pending, dest)
+            url.startsWith("data:", true) -> startDataUrlPrepare(pending, dest)
             url.startsWith("http://", true) || url.startsWith("https://", true) -> {
                 val cookie = CookieManager.getInstance().getCookie(url)
-                Thread({ saveHttp(pending, dest, cookie) }, "web-download").start()
+                if (startDownloadService("http", url, null, dest, pending, cookie)) {
+                    clearDownloadState()
+                }
             }
-            url.startsWith("content:", true) ->
-                Thread({ copyContentUri(url, pending, dest) }, "web-download").start()
+            url.startsWith("content:", true) -> {
+                if (startDownloadService("content", url, null, dest, pending, null)) {
+                    clearDownloadState()
+                }
+            }
             else -> {
                 clearDownloadState()
                 Toast.makeText(this, "不支持的下载地址", Toast.LENGTH_SHORT).show()
@@ -503,109 +517,173 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun saveHttp(pending: PendingDownload, dest: Uri, cookie: String?) {
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL(pending.url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 60000
-                instanceFollowRedirects = true
-                requestMethod = "GET"
-                pending.userAgent?.takeIf { it.isNotBlank() }?.let { setRequestProperty("User-Agent", it) }
-                cookie?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Cookie", it) }
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) throw IllegalStateException("HTTP $code")
-            val resolver = applicationContext.contentResolver
-            val out = resolver.openOutputStream(dest, "w") ?: throw IllegalStateException("无法写入目标文件")
-            out.use { output ->
-                conn.inputStream.use { input -> input.copyTo(output, 64 * 1024) }
-            }
-            finishDownload("已保存：${pending.fileName}", true, dest)
+    private fun startDownloadService(
+        sourceType: String,
+        url: String?,
+        filePath: String?,
+        dest: Uri,
+        pending: PendingDownload,
+        cookie: String?,
+    ): Boolean {
+        val intent = Intent(this, DownloadService::class.java).apply {
+            action = DownloadService.ACTION_START
+            putExtra(DownloadService.EXTRA_SOURCE_TYPE, sourceType)
+            putExtra(DownloadService.EXTRA_URL, url)
+            putExtra(DownloadService.EXTRA_FILE_PATH, filePath)
+            putExtra(DownloadService.EXTRA_DEST, dest.toString())
+            putExtra(DownloadService.EXTRA_NAME, pending.fileName)
+            putExtra(DownloadService.EXTRA_MIME, pending.mime)
+            putExtra(DownloadService.EXTRA_USER_AGENT, pending.userAgent)
+            putExtra(DownloadService.EXTRA_COOKIE, cookie)
+        }
+        return try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+            true
         } catch (e: Exception) {
-            finishDownload("下载失败：${e.message ?: "未知错误"}", false, dest)
-        } finally {
-            runCatching { conn?.disconnect() }
+            FileUris.delete(applicationContext, dest)
+            Toast.makeText(this, "无法开始下载：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+            false
         }
     }
 
-    private fun saveDataUrl(pending: PendingDownload, dest: Uri) {
+    private fun newTempDownloadFile(): File {
+        val dir = File(cacheDir, "downloads").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 24 * 3600_000L
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && f.lastModified() < cutoff) runCatching { f.delete() }
+        }
+        return File(dir, "dl-${System.currentTimeMillis()}-${System.nanoTime()}.part")
+    }
+
+    private fun startBlobPrepare(pending: PendingDownload, dest: Uri) {
+        val temp = newTempDownloadFile()
+        blobTempFile = temp
+        blobBytes = 0
         try {
-            val bytes = decodeDataUrl(pending.url) ?: throw IllegalStateException("无效的数据地址")
-            if (bytes.size > MAX_INLINE_DOWNLOAD_BYTES) throw IllegalStateException("文件过大")
-            val out = applicationContext.contentResolver.openOutputStream(dest, "w")
-                ?: throw IllegalStateException("无法写入目标文件")
-            out.use { it.write(bytes) }
-            finishDownload("已保存：${pending.fileName}", true, dest)
+            blobOutputStream = FileOutputStream(temp)
         } catch (e: Exception) {
-            finishDownload("下载失败：${e.message ?: "未知错误"}", false, dest)
+            blobTempFile = null
+            clearDownloadState()
+            FileUris.delete(applicationContext, dest)
+            Toast.makeText(this, "下载失败：${e.message ?: "无法创建临时文件"}", Toast.LENGTH_LONG).show()
+            return
         }
+        Toast.makeText(this, "正在准备下载：${pending.fileName}", Toast.LENGTH_SHORT).show()
+        fetchBlobChunked(pending.url)
     }
 
-    private fun copyContentUri(url: String, pending: PendingDownload, dest: Uri) {
-        try {
-            val resolver = applicationContext.contentResolver
-            val input = resolver.openInputStream(Uri.parse(url)) ?: throw IllegalStateException("无法打开来源文件")
-            input.use { src ->
-                val out = resolver.openOutputStream(dest, "w") ?: throw IllegalStateException("无法写入目标文件")
-                out.use { dst -> src.copyTo(dst, 64 * 1024) }
-            }
-            finishDownload("已保存：${pending.fileName}", true, dest)
-        } catch (e: Exception) {
-            finishDownload("下载失败：${e.message ?: "未知错误"}", false, dest)
-        }
-    }
-
-    private fun decodeDataUrl(url: String): ByteArray? {
-        if (!url.startsWith("data:", true)) return null
-        val comma = url.indexOf(',')
-        if (comma < 0) return null
-        val meta = url.substring(5, comma)
-        val payload = url.substring(comma + 1)
-        return if (meta.contains(";base64", ignoreCase = true)) {
-            Base64.decode(payload, Base64.DEFAULT)
-        } else {
-            URLDecoder.decode(payload.replace("+", "%2B"), "UTF-8").toByteArray(Charsets.UTF_8)
-        }
-    }
-
-    private fun fetchBlob(url: String) {
+    private fun fetchBlobChunked(url: String) {
         val js = """
             (function(){
               var url = ${JSONObject.quote(url)};
+              var CHUNK = 1024 * 1024;
               fetch(url).then(function(r){
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.blob();
               }).then(function(b){
-                if (b.size > $MAX_JS_BLOB_BYTES) throw new Error('文件超过 50 MB，暂不支持保存');
-                var reader = new FileReader();
-                reader.onloadend = function(){
-                  if (window.DSHLiteDownload) window.DSHLiteDownload.onBlobReady(reader.result);
-                };
-                reader.onerror = function(){
-                  if (window.DSHLiteDownload) window.DSHLiteDownload.onBlobError('读取文件失败');
-                };
-                reader.readAsDataURL(b);
+                var offset = 0;
+                function next(){
+                  if (offset >= b.size) {
+                    if (window.DSHLiteDownload) window.DSHLiteDownload.finishBlob();
+                    return;
+                  }
+                  var end = Math.min(offset + CHUNK, b.size);
+                  var reader = new FileReader();
+                  reader.onload = function(){
+                    var dataUrl = String(reader.result || '');
+                    var comma = dataUrl.indexOf(',');
+                    var b64 = comma >= 0 ? dataUrl.substring(comma + 1) : '';
+                    var keep = true;
+                    try { keep = window.DSHLiteDownload.appendBlobChunk(b64); } catch (e) { keep = false; }
+                    if (!keep) {
+                      if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob('写入临时文件失败');
+                      return;
+                    }
+                    offset = end;
+                    next();
+                  };
+                  reader.onerror = function(){
+                    if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob('读取文件失败');
+                  };
+                  reader.readAsDataURL(b.slice(offset, end));
+                }
+                next();
               }).catch(function(e){
-                if (window.DSHLiteDownload) window.DSHLiteDownload.onBlobError(String(e && e.message || e));
+                if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob(String(e && e.message || e));
               });
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)
     }
 
-    private fun finishDownload(message: String, success: Boolean, dest: Uri?) {
-        if (!success && dest != null) {
-            runCatching { applicationContext.contentResolver.delete(dest, null, null) }
-        }
+    private fun startDataUrlPrepare(pending: PendingDownload, dest: Uri) {
+        Toast.makeText(this, "正在准备下载：${pending.fileName}", Toast.LENGTH_SHORT).show()
+        Thread({
+            val temp = newTempDownloadFile()
+            try {
+                val url = pending.url
+                val comma = url.indexOf(',')
+                if (comma < 0) throw IllegalStateException("无效的数据地址")
+                val meta = url.substring(5, comma)
+                val payloadStart = comma + 1
+                FileOutputStream(temp).use { out ->
+                    if (meta.contains(";base64", ignoreCase = true)) {
+                        val step = 4 * 8192
+                        var i = payloadStart
+                        while (i < url.length) {
+                            val end = minOf(i + step, url.length)
+                            out.write(Base64.decode(url.substring(i, end), Base64.DEFAULT))
+                            i = end
+                        }
+                    } else {
+                        val decoded = URLDecoder.decode(
+                            url.substring(payloadStart).replace("+", "%2B"), "UTF-8"
+                        )
+                        out.write(decoded.toByteArray(Charsets.UTF_8))
+                    }
+                }
+                runOnUiThread {
+                    val pendingNow = pendingDownload
+                    val destNow = pendingDownloadDest
+                    if (pendingNow == null || destNow == null) {
+                        runCatching { temp.delete() }
+                        return@runOnUiThread
+                    }
+                    if (!startDownloadService("file", null, temp.absolutePath, destNow, pendingNow, null)) {
+                        runCatching { temp.delete() }
+                    }
+                    clearDownloadState()
+                }
+            } catch (e: Exception) {
+                runCatching { temp.delete() }
+                val destNow = pendingDownloadDest
+                if (destNow != null) {
+                    FileUris.delete(applicationContext, destNow)
+                }
+                runOnUiThread {
+                    clearDownloadState()
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "下载失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }, "data-url-prepare").start()
+    }
+
+    private fun failInlinePrepare(message: String) {
+        val out = blobOutputStream
+        blobOutputStream = null
+        runCatching { out?.close() }
+        val temp = blobTempFile
+        blobTempFile = null
+        runCatching { temp?.delete() }
+        val dest = pendingDownloadDest
+        if (dest != null) FileUris.delete(applicationContext, dest)
+        blobBytes = 0
         clearDownloadState()
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
-                Toast.makeText(
-                    this,
-                    message,
-                    if (success) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
-                ).show()
+                Toast.makeText(this, "下载失败：${message.ifBlank { "未知错误" }}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -617,34 +695,58 @@ class MainActivity : Activity() {
 
     private inner class DownloadBridge {
         @JavascriptInterface
-        fun onBlobReady(dataUrl: String) {
-            val pending = pendingDownload
-            val dest = pendingDownloadDest
-            if (pending == null || dest == null) return
-            try {
-                val comma = dataUrl.indexOf(',')
-                if (comma < 0) throw IllegalStateException("无效的 blob 数据")
-                val meta = dataUrl.substring(0, comma)
-                if (!meta.contains(";base64", ignoreCase = true)) {
-                    throw IllegalStateException("不支持的 blob 编码")
-                }
-                val bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT)
-                val out = applicationContext.contentResolver.openOutputStream(dest, "w")
-                    ?: throw IllegalStateException("无法写入目标文件")
-                out.use { it.write(bytes) }
-                finishDownload("已保存：${pending.fileName}", true, dest)
-            } catch (e: Exception) {
-                finishDownload("下载失败：${e.message ?: "未知错误"}", false, dest)
+        fun appendBlobChunk(base64: String): Boolean {
+            val out = blobOutputStream ?: return false
+            return try {
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                out.write(bytes)
+                blobBytes += bytes.size
+                true
+            } catch (_: Exception) {
+                false
             }
         }
 
         @JavascriptInterface
-        fun onBlobError(message: String) {
-            finishDownload(
-                "下载失败：${message.ifBlank { "未知错误" }}",
-                false,
-                pendingDownloadDest,
-            )
+        fun finishBlob() {
+            val out = blobOutputStream
+            blobOutputStream = null
+            runCatching { out?.close() }
+            val pending = pendingDownload
+            val dest = pendingDownloadDest
+            val temp = blobTempFile
+            blobTempFile = null
+            blobBytes = 0
+            if (pending == null || dest == null || temp == null || !temp.isFile) {
+                failInlinePrepare("下载准备失败")
+                return
+            }
+            runOnUiThread {
+                val started = startDownloadService("file", null, temp.absolutePath, dest, pending, null)
+                if (!started) runCatching { temp.delete() }
+                clearDownloadState()
+            }
+        }
+
+        @JavascriptInterface
+        fun failBlob(message: String) {
+            failInlinePrepare(message)
+        }
+    }
+
+    private inner class ThemeBridge {
+        @JavascriptInterface
+        fun setDark(dark: Boolean) {
+            runOnUiThread {
+                if (startupDark == dark) return@runOnUiThread
+                startupDark = dark
+                applySystemBars()
+                val bg = if (dark) DARK_BG else LIGHT_BG
+                if (::webView.isInitialized) webView.setBackgroundColor(bg)
+                if (::overlay.isInitialized) overlay.setBackgroundColor(bg)
+                if (::overlayTitle.isInitialized) overlayTitle.setTextColor(if (dark) DARK_TEXT else LIGHT_TEXT)
+                if (::statusText.isInitialized) statusText.setTextColor(if (dark) DARK_SUBTEXT else LIGHT_SUBTEXT)
+            }
         }
     }
 
@@ -692,6 +794,13 @@ class MainActivity : Activity() {
         refreshUi()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        handler.post {
+            if (::webView.isInitialized) webView.requestLayout()
+        }
+    }
+
     override fun onPause() {
         isPolling = false
         handler.removeCallbacks(poll)
@@ -731,8 +840,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_FILE_CHOOSER = 1001
         private const val REQUEST_CREATE_DOCUMENT = 1002
-        private const val MAX_JS_BLOB_BYTES = 50 * 1024 * 1024
-        private const val MAX_INLINE_DOWNLOAD_BYTES = 50 * 1024 * 1024
         private val DARK_BG = Color.parseColor("#111318")
         private val DARK_TEXT = Color.parseColor("#E6E8EC")
         private val DARK_SUBTEXT = Color.parseColor("#A0A8B5")
