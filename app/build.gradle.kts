@@ -14,8 +14,8 @@ android {
         minSdk = 26
         // Same as Termux / DSH Go: keep executing bundled binaries from app-private files allowed.
         targetSdk = 28
-        versionCode = 18
-        versionName = "0.9.3"
+        versionCode = 19
+        versionName = "0.9.4"
     }
 
     flavorDimensions += "abi"

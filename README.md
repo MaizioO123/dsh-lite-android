@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.9.3**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.9.4**。
 
 开发记录（功能状态、权限与安全模型、设计决策、发版检查清单、待办）：[DEVELOPMENT.md](DEVELOPMENT.md)。
 
@@ -55,7 +55,7 @@
 - **保活与自动恢复**：引擎运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止引擎自动释放）；引擎异常退出后等待 3 秒自动重启一次（仍失败才报错），每次手动启动会重置。设置页提供按厂商 ROM 提示的“后台保活指引”。按 Home 键时引擎继续在后台前台服务中运行；**手动从最近任务划掉 DSH Lite 会停止引擎、释放 WakeLock 并移除“DSH 运行中”通知**（`stopWithTask` + `onTaskRemoved`），不会自动重启后台服务。
 - **工具审批与沙盒隔离**：审批策略保持 `ask`。启动时用内置 `landlock-run --probe` 探测：在支持 Landlock 的系统（Android 16+，内核启用 Landlock 且系统 seccomp 放行）新会话默认进入 `workspace-write`，bash 只能写会话工作区、`/tmp` 与必要的设备节点，写不到 DSH 配置 / 凭据或运行时；`read-only` 可选。不支持的旧系统自动回退为 `danger-full-access`（审批仍开启）。沙盒只限制文件写入，不提供网络、PID、挂载或进程可见性隔离。
 - **极简设置与运维页**：查看运行时状态、版本与用户数据位置、沙盒隔离状态（Landlock 可用 / 不可用）、启动 / 停止 / 重启引擎、重建运行时（只替换运行时，用户数据独立保留）、保持唤醒开关与后台保活指引、自启动 / 后台管理设置快捷入口、打开应用信息（允许受限设置）、无障碍诊断（系统开关 / 服务连接 / 日志 / 构建类型 / 受限设置状态）、手机操控总开关与操控审计日志、查看 / 复制 / 分享日志、电池优化设置入口。可从应用内加载页、通知栏“设置”或长按应用图标的“运行状态”快捷方式进入。
-- **App 内设置入口**：加载页有“应用设置”按钮；进入官方 Web UI 后，右上区域有一个可拖动的“⚙ 设置”悬浮按钮（0.9.3 新增），随时打开原生设置页、数据权限和无障碍诊断。通知栏的“设置”动作与长按应用图标的“运行状态”快捷方式仍然保留。
+- **设置入口**：加载页有“应用设置”按钮；进入官方 Web UI 后没有悬浮按钮，需要时从**下拉通知栏的“DSH Lite 运行中”通知 → “设置”动作**进入原生设置页（设置、数据权限、无障碍诊断等），也可以长按应用图标选择“运行状态”快捷方式。0.9.3 曾加入可拖动“⚙ 设置”悬浮按钮；用户反馈平板横屏后容易找不到，0.9.4 已移除。
 - **返回键适配**：Android 返回键按界面层级逐层返回（弹窗 / 菜单 → 左侧抽屉 → 右侧面板 → 插件设置子页 → 全局面板 → 会话），主界面才退回桌面。
 - **启动页跟随外观设置**：原生加载 / 解压页和 WebView 底色会读取 DSH 的 `ui-theme.preference`（dark / light / system）；选深色后重启不再出现白色启动页，选 system 时跟随 Android 系统深色模式。
 - **移动端交互细节**：软键盘使用 `adjustResize`（实测输入框不被遮挡）；旋转屏幕保留 WebView 状态并重新布局；DSH 界面主题变化时实时同步状态栏 / 导航栏颜色和 WebView 底色；手机宽度下官方界面按 viewport 自适应，无横向溢出。
@@ -90,7 +90,7 @@
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.9.3-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.9.4-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
@@ -132,7 +132,7 @@ python3 scripts/check_version.py
 ```
 
 - 单元测试（JVM，无需模拟器）：`FileNames` 文件名清洗、`SafePaths` SAF 相对路径校验、`SensitiveRules` 敏感应用/关键词规则、`StartupTheme` YAML 主题解析、`ComponentIds` 无障碍/通知监听服务名全短格式、`SandboxProbeOutput` Landlock 探测输出、`KeeperPlan` 无障碍自动恢复状态机。
-- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 27 warnings。
+- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 26 warnings。
 - `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致。
 
 ### 本地

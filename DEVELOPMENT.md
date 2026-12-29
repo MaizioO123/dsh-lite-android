@@ -1,6 +1,6 @@
 # DSH Lite for Android — 开发记录
 
-> 最后更新：2026-12-29。当前已发布版本 **0.9.3**（无障碍诊断入口始终可用 + 日志状态快照；0.9.2 为 release 构建与配置对齐 DSH Go；0.9.0 为 Landlock 沙盒、0.9.1 为自动恢复）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
+> 最后更新：2026-12-29。当前已发布版本 **0.9.4**（移除 0.9.3 的悬浮设置按钮，设置入口改为通知栏“设置”动作/长按图标快捷方式；0.9.3 为诊断始终可用 + 状态修正 + 划掉任务即停；0.9.2 为 release 构建与配置对齐 DSH Go；0.9.0 沙盒、0.9.1 自动恢复）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
 
 ## 1. 项目定位与硬约束
 
@@ -94,7 +94,8 @@
 - **0.9.2 排查方向（用户明确：先不研究自动恢复，手动开启必须可用）**：对比 DSH Go（`phone_accessibility_service.xml` / `xml-v33`、`PhoneA11yService.kt`、`build.gradle.kts`）：两边均 `minSdk 26 / targetSdk 28`；DSH Go 无障碍配置含 `isAccessibilityTool=false`、`notificationTimeout=0`、事件类型 `typeWindowsChanged|typeViewTextChanged|typeViewTextSelectionChanged|typeViewScrolled`（加上窗口状态/内容变化），Android 13+ 的 flags 额外含 `flagInputMethodEditor`，并在 `onServiceConnected` 调 `super.onServiceConnected()`。DSH Lite 0.9.1 及之前缺这些，且发布 APK 是 **debug 构建（application-debuggable=true）**；DSH Go 发布包是 release（不可调试）。0.9.2 对齐无障碍配置并首次发布 **release 构建**（同签名），诊断加入构建类型、`ACCESS_RESTRICTED_SETTINGS` appop 与 packageSource。上述差异是否能改善 Android 17 上手动开启后立即被系统 unbound，尚需真机确认。
 - **0.9.3 诊断入口与设置入口修复**：用户反馈“打不开无障碍时没有诊断选项”。根因是 `handleAccessibility` 在 `isGranted=false` 分支的弹窗只有“去开启 / 打开应用信息 / 取消”，没有诊断入口；只有已开启或已列出未连接状态才有。0.9.3 在设置页权限列表下新增固定按钮“无障碍诊断（始终可用）”，未开启弹窗的“取消”改为“诊断”；诊断新增 `AccessibilityManager 已启用服务 ID`，受限设置读取尝试 raw/rawBare/typed/typedUpper 四种方式并显示失败原因。`DshAccessibilityService` 的 connected/interrupted/unbound/destroyed 日志追加 `pid / sysEnabled / amEnabled / enabledList / managerServices` 快照。
 - **0.9.3 状态误报修复**：用户 0.9.2 真机诊断出现 `accessibility_enabled=0`、`AccessibilityManager.isEnabled=false`、`reportedByManager=false`、服务未连接，但 `enabled_accessibility_services` 仍保留完整服务名；旧 `isEnabled()` 只看列表所以“综合判断”误报 true。0.9.3 改为：已连接实例直接 true；否则必须 `AccessibilityManager.isEnabled == true`，再接受设置列表或 `AccessibilityManager` 已启用列表。此修复不代表手动开启已经修好，只是不再把系统已关闭误报为已开启。
-- **App 内设置入口（0.9.3）**：用户反馈设置入口只在启动加载页出现，进入 Web UI 后找不到。原因：`MainActivity` 的“应用设置”按钮放在 `overlay` 加载层里，WebView 加载后被整体隐藏；WebView 层没有常驻入口。0.9.3 在 `MainActivity` 的根 `FrameLayout` 最上层新增可拖动的“⚙ 设置”悬浮按钮（右上区域初始位置，`GONE` 直到 WebView 显示；点击打开 `SettingsActivity`；可拖动避免遮挡 DSH 界面），加载页按钮保留；通知栏“设置”动作和长按图标的“运行状态”快捷方式继续保留。不是有意隐藏，是实现遗漏。
+- **App 内设置入口（0.9.3 加入、0.9.4 移除悬浮按钮）**：用户反馈设置入口只在启动加载页出现，进入 Web UI 后找不到。原因：`MainActivity` 的“应用设置”按钮放在 `overlay` 加载层里，WebView 加载后被整体隐藏。0.9.3 曾在 WebView 上方新增可拖动的“⚙ 设置”悬浮按钮；用户随后来反馈平板横屏后容易找不到，要求去掉，改用通知入口。0.9.4 已从 `MainActivity` 完全移除该悬浮按钮（及相关 imports/字段/刷新逻辑），保留加载页“应用设置”按钮、通知栏“DSH Lite 运行中”通知的“设置”动作（`DshService.buildNotification` → `SettingsActivity`）和长按应用图标的“运行状态”快捷方式（`res/xml/shortcuts.xml`）。
+- **0.9.4 验证**：`check_version.py` 通过；41 个 JVM 单测全部通过；lint 0 errors / 26 warnings；`aapt2` 确认 versionCode 19 / versionName 0.9.4、minSdk 26 / targetSdk 28、无 `application-debuggable`，release APK 签名与旧版一致。Android 15 x86_64 模拟器安装 release x64：WebView 完全加载后截图与界面树均无“⚙ 设置”；展开“DSH Lite 运行中”通知可见“设置”“停止”动作，点“设置”打开 `SettingsActivity`（标题“DSH Lite 设置”）。本版未在 vivo Android 17 真机验证，也未修改无障碍逻辑。
 - **任务划掉仍显示通知（0.9.3）**：用户反馈手动划掉最近任务后仍出现“DSH 运行中”通知、但以为服务已停。原因：`DshService` 没有 `android:stopWithTask="true"`、没有 `onTaskRemoved`，前台服务不随任务移除而停止（Android 默认行为），引擎/通知会继续；这不是自动重启。0.9.3 改为划掉任务即停止引擎并清通知（见生命周期一节）。
 - **自动恢复无障碍（0.9.1，默认关闭）**：`AccessibilityKeeper` + `KeeperPlan`，偏好键 `a11y_auto_restore`（DataPermissions.PREFS，默认 false）。仅当已授予 `WRITE_SECURE_SETTINGS` 且开关开启时生效：系统把本服务从 `enabled_accessibility_services` 删除 → ADD 写回完整组件名并设 `accessibility_enabled=1`；仍在列表但超过 10 秒未连接 → REBIND（移除、等 1 秒、写回并置 enabled=1）；连续写退避 5s→10min，服务稳定 60s 后清零；写回内容保留其他无障碍服务，兼容短格式条目。触发点：MainActivity.onCreate、SettingsActivity.onResume、DshService 每 5 秒循环。结果写入 `files/logs/accessibility.log`（`keeper: ...`）。**开启后用户在系统设置里关闭“屏幕读取”也会被自动重新打开**，必须在 DSH Lite 设置页关闭自动恢复；强制停止后系统清除无障碍，重新打开 DSH Lite 才恢复。未授予权限时不影响原有行为。
 - 权限与 Shizuku：清单声明 `WRITE_SECURE_SETTINGS`（受保护权限）与 `moe.shizuku.manager.permission.API_V23`，并注册 `rikka.shizuku.ShizukuProvider`；依赖 `dev.rikka.shizuku:api/provider:13.1.5`。设置页“自动恢复无障碍”弹窗可复制 `adb shell pm grant com.dshlite.preview android.permission.WRITE_SECURE_SETTINGS`；或点“通过 Shizuku 授予”：`ShizukuGrant` 请求 Shizuku 权限，绑定 `SecureSettingsGrantService`（Shizuku UserService，shell/root 进程，AIDL `ISecureSettingsGrant`），执行 `pm grant --user <id> <本包> WRITE_SECURE_SETTINGS`，调用前校验 caller UID 与包名。Shizuku 未运行时应用不崩溃，回退显示 ADB 命令。手机操控本身不依赖 Shizuku。
@@ -131,7 +132,7 @@ python3 scripts/check_version.py
 ```
 
 - JVM 单元测试（41 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）、`SandboxProbeOutputTest`（6）、`KeeperPlanTest`（6）。
-- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 27 warnings（硬编码中文文本等警告）。
+- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 26 warnings（硬编码中文文本等警告）。
 - 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
 
 ### 构建 APK
