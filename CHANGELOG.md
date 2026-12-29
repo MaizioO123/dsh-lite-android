@@ -6,6 +6,12 @@
 - 移除 0.9.3 在 WebView 上方新增的可拖动“⚙ 设置”悬浮按钮：用户反馈平板横屏后按钮位置容易找不到。设置入口继续通过：启动加载页的“应用设置”、通知栏“DSH Lite 运行中”通知的“设置”动作、长按应用图标“运行状态”快捷方式（`shortcuts.xml`）。
 - 无其他行为变更。
 
+### 2026-12-30 无障碍补充（无代码变更）
+
+- **定位 vivo / Android 17 无障碍问题**：在 vivo V2546A 手机和 iQOO Pad Pro 8.8 平板上复现——系统设置详情页内打开 DSH Lite 无障碍时服务能绑定，但按返回离开详情页或应用退到后台后，vivo 会立即清空 `enabled_accessibility_services` 并置 `accessibility_enabled=0`；DSH Lite 进程存活、不崩溃。`ACCESS_RESTRICTED_SETTINGS` 已是 allow；Bitwarden（Play 商店安装）可手动重开，DSH Lite（侧载）不行。现象高度吻合 OriginOS 清理侧载应用无障碍设置的公开报告（WorkingState/DelayGC；具体内部机制未在本机直接证实）。手动开启因此不可靠，0.9.2 的 release 构建与配置对齐也未解决。
+- **已验证规避方案（使用本版现有功能）**：通过 ADB 或 Shizuku 授予 `WRITE_SECURE_SETTINGS`，在 DSH Lite 设置页开启“自动恢复无障碍”，并保持引擎运行。模拟系统清空后，平板约 3 秒、手机约 1 秒自动恢复为 `enabled=1`、列表含 DSH Lite、`Bound=1`。**0.9.4 仍是当前版本，APK 与 App 代码均未改变，无需重装。**
+- **限制**：自动恢复只在引擎运行（`DshService` 存活）时生效；停引擎、划掉任务或强停 App 后需重新打开 DSH Lite 并启动引擎；用户明确不需要独立常驻保活。`WRITE_SECURE_SETTINGS` 授权重启后保留，但 App 不会开机自启。系统无障碍页可能短暂显示关闭，以实际绑定或手机操控为准；要在系统设置关闭无障碍，需先在 DSH Lite 设置页关闭自动恢复。
+
 ## [0.9.3] - 2026-12-29
 
 ### 修复

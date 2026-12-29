@@ -11,6 +11,8 @@
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
 > 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.9.4**。
+>
+> **2026-12-30 更新**：vivo / Android 17 的手动无障碍授权会被系统在离开设置页或应用退到后台时清空；已定位，并验证本版现有“自动恢复无障碍” + `WRITE_SECURE_SETTINGS` 可数秒内自动写回（保持引擎运行）。无需更换 APK，详见下方“Android 17 / vivo 无障碍”说明。
 
 开发记录（功能状态、权限与安全模型、设计决策、发版检查清单、待办）：[DEVELOPMENT.md](DEVELOPMENT.md)。
 
@@ -80,8 +82,8 @@
 - 敏感应用 / 关键词拦截可能误伤（例如聊天内容里出现“支付”“转账”）；被拦截时需用户手动操作。目标输入框不支持 `ACTION_SET_TEXT` 时 input_text 会失败。
 - 悬浮确认窗权限未开启时，截图与动作无法执行（只读的 ui_dump / current_app 仍可用）；手机操控总开关不持久化，App 进程重启后自动关闭。
 - 无障碍服务是否保留由厂商 ROM 决定：vivo / iQOO 等可能因后台清理或安全限制名单自动关闭无障碍。请在设置页允许自启动 / 后台高耗电 / 忽略电池优化并锁定最近任务；本版提供厂商设置快捷入口与“无障碍诊断”（含 `accessibility.log`）用于确认服务是否连接。Android 没有标准的“自启动权限”可供 App 声明或弹窗申请。系统保存无障碍服务名时可能使用短格式（`包名/.Service`）或完整格式；本版两种都识别（这是兼容措施；vivo 真机实例中常见为完整格式，不能据此认定短格式就是历史误判的原因）。
-- **自动恢复无障碍（0.9.1，默认关闭）**：与 DSH Go 的 `A11yKeeper` 同理，需要一次性授予 `WRITE_SECURE_SETTINGS`（普通权限弹窗无法授予；设置页可复制 `adb shell pm grant ...` 命令，或通过 Shizuku 一键授予）。开启后，系统把 DSH Lite 从无障碍列表移除或服务长时间未连接时，会在打开 App 时写回/重绑；因此**在系统设置里关闭“屏幕读取”会被自动重新打开**，要停用请在 DSH Lite 设置页关闭此功能。强制停止 App 后无障碍仍会被系统清掉，重新打开 DSH Lite 才会恢复。未授予该权限时自动恢复不会生效，行为与之前相同。
-- **Android 17 手动开启无障碍仍在排查（0.9.2 实验）**：用户在 vivo V2546A / Android 17 上反馈杀掉进程后，手动在系统设置打开无障碍会立刻被系统解除；原始列表是完整格式、诊断时各状态均为 true。0.9.2 将发布包从 debug 改为 release（不可调试，同一签名），并把无障碍服务配置对齐 DSH Go（`isAccessibilityTool=false`、`notificationTimeout=0`、更多事件类型 / flags、Android 13+ 的 `flagInputMethodEditor`、调用 `super.onServiceConnected()`）；诊断新增构建类型与 `ACCESS_RESTRICTED_SETTINGS` 状态。是否解决仍需真机确认。
+- **自动恢复无障碍（0.9.1，默认关闭）**：与 DSH Go 的 `A11yKeeper` 同理，需要一次性授予 `WRITE_SECURE_SETTINGS`（普通权限弹窗无法授予；设置页可复制 `adb shell pm grant ...` 命令，或通过 Shizuku 一键授予）。开启后，系统把 DSH Lite 从无障碍列表移除或服务长时间未连接时，会在打开 App 时写回/重绑；因此**在系统设置里关闭“屏幕读取”会被自动重新打开**，要停用请在 DSH Lite 设置页关闭此功能。强制停止 App 后无障碍仍会被系统清掉，重新打开 DSH Lite 才会恢复。未授予该权限时自动恢复不会生效，行为与之前相同。**已在 vivo V2546A / Android 17 与 iQOO Pad Pro 8.8 / Android 17 上验证：授予权限并开启后，系统清空可在数秒内写回（见下条）。**
+- **Android 17 / vivo 无障碍问题（2026-12-30 已定位；使用自动恢复规避）**：在 vivo V2546A 手机和 iQOO Pad Pro 8.8 平板上复现——系统设置详情页内打开 DSH Lite 无障碍时服务能绑定，但按返回离开详情页或应用退到后台后，vivo 会立即清空 `enabled_accessibility_services` 并把 `accessibility_enabled` 置 0；DSH Lite 进程本身存活、不崩溃。当时 `ACCESS_RESTRICTED_SETTINGS` 已经是 allow，Bitwarden 也声明 `isAccessibilityTool=false`；Bitwarden（Play 商店安装）可手动重开，DSH Lite（侧载）不行。现象高度吻合公开的 [OriginOS 侧载无障碍清理报告](https://github.com/tiddlefox/vivo-a11y-clear-on-background)（WorkingState/DelayGC；内部机制在本机未直接证实）。手动开启因此不可靠；**已实测有效的规避方案**：通过 ADB 或 Shizuku 授予 `WRITE_SECURE_SETTINGS`，在 DSH Lite 设置页开启“自动恢复无障碍”，并保持引擎运行。`DshService` 每 5 秒检查，系统清空后数秒内写回并重新绑定：平板模拟清空约 3 秒恢复、手机约 1 秒恢复。限制：保活只在引擎运行时有效；停引擎、划掉任务或强停 App 后需重新打开 DSH Lite 并启动引擎；未实现独立常驻保活（用户决定不需要）。系统无障碍开关可能短暂显示关闭，以实际绑定/手机操控为准；要在系统设置中关掉无障碍，需先在 DSH Lite 设置页关闭自动恢复。`WRITE_SECURE_SETTINGS` 授权重启后保留，但 App 不会开机自启；0.9.2 的 release 构建/配置对齐并未解决此问题，无需更新到新 APK。
 - **无障碍诊断始终可用（0.9.3）**：设置页新增固定按钮“无障碍诊断（始终可用）”，即使“屏幕读取（无障碍）”当前未开启也能打开诊断并复制；诊断新增 `AccessibilityManager` 已启用服务 ID，并为受限设置状态增加多种读取方式的回退与失败原因。无障碍日志的 connected / interrupted / unbound / destroyed 事件增加进程 pid、系统 `accessibility_enabled`、原始 `enabled_accessibility_services` 与 `AccessibilityManager` 服务 ID，便于区分“系统移除设置”“同时段 unbound/重绑”和“进程被杀后新进程无法绑定”。
 - **发布构建**：从 0.9.2 起 GitHub Release 的 APK 是 release 构建（`android:debuggable=false`），与 DSH Go 一致；此前 0.8.x–0.9.1 发布的是 debug 构建。CI 仍构建 debug APK 作为开发产物。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
