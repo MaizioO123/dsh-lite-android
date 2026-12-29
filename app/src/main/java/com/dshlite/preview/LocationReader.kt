@@ -1,6 +1,7 @@
 package com.dshlite.preview
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
@@ -84,6 +85,8 @@ object LocationReader {
         }
     }
 
+    // Callers already checked ACCESS_FINE/COARSE_LOCATION and catch SecurityException.
+    @SuppressLint("MissingPermission")
     private fun currentFix(lm: LocationManager, provider: String, timeoutMs: Int): Location? {
         val holder = AtomicReference<Location?>(null)
         val latch = CountDownLatch(1)

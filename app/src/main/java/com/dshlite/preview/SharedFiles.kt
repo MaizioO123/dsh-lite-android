@@ -94,7 +94,7 @@ object SharedFiles {
     )
 
     private fun list(context: Context, tree: Uri, args: JSONObject): String {
-        val path = cleanPath(args.optString("path", ""))
+        val path = SafePaths.cleanRelativePath(args.optString("path", ""))
         val keyword = args.optString("query", "").trim().lowercase(Locale.ROOT)
         val limit = args.optInt("limit", 100).coerceIn(1, 200)
         val parentId = resolveId(context, tree, path)
@@ -131,7 +131,7 @@ object SharedFiles {
     }
 
     private fun read(context: Context, tree: Uri, args: JSONObject): String {
-        val path = cleanPath(args.optString("path", ""))
+        val path = SafePaths.cleanRelativePath(args.optString("path", ""))
         if (path.isEmpty()) throw ToolFailureException("请用 path 指定要读取的文件，例如 \"notes/todo.md\"")
         val maxChars = args.optInt("max_chars", 20000).coerceIn(1000, 100000)
         val entry = resolve(context, tree, path)
@@ -183,12 +183,6 @@ object SharedFiles {
         }
         val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return ext in TEXT_EXTENSIONS
-    }
-
-    private fun cleanPath(raw: String): String {
-        val parts = raw.trim().split('/').filter { it.isNotEmpty() && it != "." }
-        if (parts.any { it == ".." }) throw ToolFailureException("路径不允许包含 ..")
-        return parts.joinToString("/")
     }
 
     private fun resolveId(context: Context, tree: Uri, path: String): String? {

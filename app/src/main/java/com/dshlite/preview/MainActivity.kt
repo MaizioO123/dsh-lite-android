@@ -452,7 +452,7 @@ class MainActivity : Activity() {
             guessed.isNotBlank() -> guessed
             else -> "download"
         }
-        val fileName = sanitizeFileName(rawName).ifBlank { "download" }
+        val fileName = FileNames.sanitize(rawName).ifBlank { "download" }
         val mime = resolveMime(url, mimeType, fileName)
         pendingDownload = PendingDownload(url, mime, fileName, userAgent)
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -482,17 +482,6 @@ class MainActivity : Activity() {
             if (!guessed.isNullOrBlank()) return guessed
         }
         return "application/octet-stream"
-    }
-
-    private fun sanitizeFileName(raw: String): String {
-        var name = raw.replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), "_").trim()
-        name = name.trimStart('.').trim()
-        if (name.length > 120) {
-            val dot = name.lastIndexOf('.')
-            val ext = if (dot > 0 && name.length - dot <= 12) name.substring(dot) else ""
-            name = name.substring(0, 120 - ext.length) + ext
-        }
-        return name
     }
 
     private fun startDownload(pending: PendingDownload, dest: Uri) {

@@ -113,7 +113,19 @@
 
 ### GitHub Actions（推荐）
 
-push 到 `main` 或手动触发 `Build APK`：工作流在 `ubuntu-24.04` 上重新生成两个 ABI 的运行时、装进 `app/src/<flavor>/`、编译 debug APK，并在运行记录底部上传 `dsh-lite-debug-apks` artifact。
+push 到 `main` 或手动触发 `Build APK`：工作流先并行运行三个检查（`version-check` 版本一致性、`unit-test` JVM 单测、`lint` Android Lint），三者都通过后才会进入 `build`，重新生成两个 ABI 的运行时、编译 debug APK，并在运行记录底部上传 `dsh-lite-debug-apks` artifact。检查失败时仍会上传单元测试 / lint 报告。
+
+### 发布前检查（本地，建议每次发版前跑）
+
+```bash
+python3 scripts/check_version.py
+./gradlew :app:testArm64DebugUnitTest --stacktrace --no-daemon
+./gradlew :app:lintArm64Debug --stacktrace --no-daemon
+```
+
+- 单元测试（JVM，无需模拟器）：`FileNames` 文件名清洗、`SafePaths` SAF 相对路径校验、`SensitiveRules` 敏感应用/关键词规则、`StartupTheme` YAML 主题解析。
+- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 27 warnings。
+- `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致。
 
 ### 本地
 
@@ -139,10 +151,12 @@ bash runtime/install-assets.sh
 ```text
 app/                         Android App（Kotlin，单 module）
   src/main/java/...           MainActivity / DshService / SettingsActivity / 设备工具与读取器
+  src/test/java/...           纯逻辑 JVM 单元测试（JUnit 4）
 runtime/                     运行时构建脚本与 DNS 预加载
   build-runtime.sh           下载并组装 Ubuntu + Node + DSH + PRoot
   install-assets.sh          把 runtime-out 复制到 app/src/<flavor>
 docs/                        GitHub Pages 宣传页与截图
+scripts/check_version.py      发版前版本号一致性检查
 .github/workflows/build.yml  CI
 ```
 

@@ -1,5 +1,13 @@
 # 更新日志
 
+## [Unreleased]
+
+### 工程 / 质量
+- 新增 JVM 单元测试（JUnit 4，23 个用例）：`FileNames`、`SafePaths`、`SensitiveRules`、`StartupTheme`；把对应纯逻辑从 Android 代码中抽成可测试对象。
+- 开启 Android Lint 的 `abortOnError = true`（`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用）；修复/标注 5 个 lint 错误，当前 0 errors / 27 warnings。
+- 新增 `scripts/check_version.py`，校验 Gradle versionName 与 README、docs、CHANGELOG、APK 文件名一致。
+- CI 新增 `version-check`、`unit-test`、`lint` 三个并行 job，`build` 依赖它们全部通过；失败时上传测试 / lint 报告。
+
 ## [0.8.0] - 2026-12-29
 
 > V2 手机操控第一阶段 + 第二阶段：无障碍读屏、悬浮确认窗、截图、点击/滑动/输入/系统按键/打开应用，以及总开关、敏感界面拦截、审计日志和紧急停止。

@@ -87,11 +87,14 @@ android {
     }
 
     lint {
-        abortOnError = false
+        abortOnError = true
+        // targetSdk 28 is intentional: PRoot needs legacy exec from app-private files.
+        disable += "ExpiredTargetSdkVersion"
     }
 }
 
 dependencies {
     implementation("org.tukaani:xz:1.10")
     implementation("org.apache.commons:commons-compress:1.27.1")
+    testImplementation("junit:junit:4.13.2")
 }
