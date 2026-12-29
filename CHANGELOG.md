@@ -1,5 +1,17 @@
 # 更新日志
 
+## [0.1.2-preview] - 2026-12-29
+
+> 更新应用图标为紫发角色插画，按笨笨鱼 player 的图标规格生成。
+
+### 变更
+- 应用图标改为提供的紫发角色插画；launcher 图标使用 `@mipmap/ic_launcher`。
+- 按 benbenyu-player 规格生成 mipmap mdpi / hdpi / xhdpi / xxhdpi / xxxhdpi：传统 `ic_launcher.webp`（RGB 48–192px）+ 自适应前景 `ic_launcher_foreground.webp`（RGBA 108–432px）+ `mipmap-anydpi-v26/ic_launcher.xml`。
+- 自适应背景色取原图边缘中位色 `#DDD7F1`；前景内容占 108dp 画布的 84dp，保证圆形/圆角矩形裁切后角色主体完整。
+
+### 验证
+- Gradle 构建通过；APK 资源检查确认 mipmap 各密度与 adaptive icon 已打包。
+
 ## [0.1.1-preview] - 2026-12-29
 
 > 修复：Android 返回键现在按界面层级逐层返回，不再直接退回桌面。
