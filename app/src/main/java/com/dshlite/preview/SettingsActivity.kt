@@ -3,6 +3,7 @@ package com.dshlite.preview
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.AppOpsManager
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -273,6 +274,17 @@ class SettingsActivity : Activity() {
             topMargin = dp(4)
         })
         autoRestoreButton = restoreButton
+        val diagnosticsButton = Button(this).apply {
+            text = "无障碍诊断（始终可用）"
+            textSize = 13f
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnClickListener { showAccessibilityDiagnostics() }
+        }
+        column.addView(diagnosticsButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
 
         val controlTitle = TextView(this).apply {
             text = "手机操控"
@@ -806,7 +818,7 @@ class SettingsActivity : Activity() {
                     "vivo/iQOO：还需允许自启动、允许后台高耗电、忽略电池优化，并在最近任务锁定。")
                 .setPositiveButton("去开启") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
                 .setNeutralButton("打开应用信息") { _, _ -> openAppDetailsSettings() }
-                .setNegativeButton("取消", null)
+                .setNegativeButton("诊断") { _, _ -> showAccessibilityDiagnostics() }
                 .show()
             return
         }
@@ -852,6 +864,11 @@ class SettingsActivity : Activity() {
             append("DSH 服务是否已连接：${DshAccessibilityService.isConnected()}\n")
             append("综合判断是否已启用：${DshAccessibilityService.isEnabled(this@SettingsActivity)}\n")
             append("AccessibilityManager.isEnabled：${am?.isEnabled == true}\n")
+            val managerIds = runCatching {
+                am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    ?.joinToString("; ") { it.id ?: "?" } ?: ""
+            }.getOrDefault("")
+            append("AccessibilityManager 已启用服务：${managerIds.ifBlank { "(空)" }}\n")
             append("App 版本：${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"}\n")
             val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
             append("构建类型：${if (debuggable) "debug（可调试）" else "release（不可调试）"}\n")
@@ -865,12 +882,26 @@ class SettingsActivity : Activity() {
     private fun restrictedSettingsLabel(): String {
         if (Build.VERSION.SDK_INT < 33) return "不适用（Android 13 以下）"
         val ops = getSystemService(AppOpsManager::class.java) ?: return "无法读取（无 AppOps）"
-        val mode = runCatching {
+        fun read(block: () -> Int): Int? = runCatching(block).getOrNull()
+        val mode = read {
             ops.unsafeCheckOpRawNoThrow("android:access_restricted_settings", Process.myUid(), packageName)
-        }.getOrNull()
+        } ?: read {
+            ops.unsafeCheckOpRawNoThrow("access_restricted_settings", Process.myUid(), packageName)
+        } ?: read {
+            ops.unsafeCheckOpNoThrow("android:access_restricted_settings", Process.myUid(), packageName)
+        } ?: read {
+            ops.unsafeCheckOpNoThrow("ACCESS_RESTRICTED_SETTINGS", Process.myUid(), packageName)
+        }
         val source = runCatching {
             packageManager.getInstallSourceInfo(packageName).packageSource
         }.getOrNull()
+        val sourceText = when (source) {
+            1 -> "1(其他来源)"
+            2 -> "2(应用商店)"
+            3 -> "3(本地文件)"
+            4 -> "4(下载文件/侧载)"
+            else -> source?.toString() ?: "?"
+        }
         val state = when (mode) {
             AppOpsManager.MODE_ALLOWED -> "已允许（不再受限）"
             AppOpsManager.MODE_ERRORED -> "受限（需点一次无障碍开关触发提示，再到应用信息⋮允许受限设置）"
@@ -878,7 +909,9 @@ class SettingsActivity : Activity() {
             AppOpsManager.MODE_DEFAULT -> "由安装来源决定（本地/下载来源需允许受限设置）"
             else -> "未知（mode=$mode）"
         }
-        return "$state / packageSource=$source"
+        val hint = if (source == 3 || source == 4) "（侧载/下载来源：默认需要允许受限设置）" else ""
+        return "$state / packageSource=$sourceText$hint" +
+            if (mode == null) " / AppOps 读取失败（无权限；请手动在应用信息⋮检查“允许受限设置”）" else ""
     }
 
     private fun showAccessibilityDiagnostics() {

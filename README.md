@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.9.2**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.9.3**。
 
 开发记录（功能状态、权限与安全模型、设计决策、发版检查清单、待办）：[DEVELOPMENT.md](DEVELOPMENT.md)。
 
@@ -52,9 +52,10 @@
   - 悬浮确认窗（显示在其他应用上层）
   撤销授权后工具立即失效；通过工具读取的数据会随对话发送给模型提供方。
 - **基础生命周期**：前台服务常驻通知（打开 / 停止）、启动失败页、查看运行日志、重试；日志中的入口 token 会脱敏。
-- **保活与自动恢复**：引擎运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止引擎自动释放）；引擎异常退出后等待 3 秒自动重启一次（仍失败才报错），每次手动启动会重置。设置页提供按厂商 ROM 提示的“后台保活指引”。
+- **保活与自动恢复**：引擎运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止引擎自动释放）；引擎异常退出后等待 3 秒自动重启一次（仍失败才报错），每次手动启动会重置。设置页提供按厂商 ROM 提示的“后台保活指引”。按 Home 键时引擎继续在后台前台服务中运行；**手动从最近任务划掉 DSH Lite 会停止引擎、释放 WakeLock 并移除“DSH 运行中”通知**（`stopWithTask` + `onTaskRemoved`），不会自动重启后台服务。
 - **工具审批与沙盒隔离**：审批策略保持 `ask`。启动时用内置 `landlock-run --probe` 探测：在支持 Landlock 的系统（Android 16+，内核启用 Landlock 且系统 seccomp 放行）新会话默认进入 `workspace-write`，bash 只能写会话工作区、`/tmp` 与必要的设备节点，写不到 DSH 配置 / 凭据或运行时；`read-only` 可选。不支持的旧系统自动回退为 `danger-full-access`（审批仍开启）。沙盒只限制文件写入，不提供网络、PID、挂载或进程可见性隔离。
 - **极简设置与运维页**：查看运行时状态、版本与用户数据位置、沙盒隔离状态（Landlock 可用 / 不可用）、启动 / 停止 / 重启引擎、重建运行时（只替换运行时，用户数据独立保留）、保持唤醒开关与后台保活指引、自启动 / 后台管理设置快捷入口、打开应用信息（允许受限设置）、无障碍诊断（系统开关 / 服务连接 / 日志 / 构建类型 / 受限设置状态）、手机操控总开关与操控审计日志、查看 / 复制 / 分享日志、电池优化设置入口。可从应用内加载页、通知栏“设置”或长按应用图标的“运行状态”快捷方式进入。
+- **App 内设置入口**：加载页有“应用设置”按钮；进入官方 Web UI 后，右上区域有一个可拖动的“⚙ 设置”悬浮按钮（0.9.3 新增），随时打开原生设置页、数据权限和无障碍诊断。通知栏的“设置”动作与长按应用图标的“运行状态”快捷方式仍然保留。
 - **返回键适配**：Android 返回键按界面层级逐层返回（弹窗 / 菜单 → 左侧抽屉 → 右侧面板 → 插件设置子页 → 全局面板 → 会话），主界面才退回桌面。
 - **启动页跟随外观设置**：原生加载 / 解压页和 WebView 底色会读取 DSH 的 `ui-theme.preference`（dark / light / system）；选深色后重启不再出现白色启动页，选 system 时跟随 Android 系统深色模式。
 - **移动端交互细节**：软键盘使用 `adjustResize`（实测输入框不被遮挡）；旋转屏幕保留 WebView 状态并重新布局；DSH 界面主题变化时实时同步状态栏 / 导航栏颜色和 WebView 底色；手机宽度下官方界面按 viewport 自适应，无横向溢出。
@@ -81,6 +82,7 @@
 - 无障碍服务是否保留由厂商 ROM 决定：vivo / iQOO 等可能因后台清理或安全限制名单自动关闭无障碍。请在设置页允许自启动 / 后台高耗电 / 忽略电池优化并锁定最近任务；本版提供厂商设置快捷入口与“无障碍诊断”（含 `accessibility.log`）用于确认服务是否连接。Android 没有标准的“自启动权限”可供 App 声明或弹窗申请。系统保存无障碍服务名时可能使用短格式（`包名/.Service`）或完整格式；本版两种都识别（这是兼容措施；vivo 真机实例中常见为完整格式，不能据此认定短格式就是历史误判的原因）。
 - **自动恢复无障碍（0.9.1，默认关闭）**：与 DSH Go 的 `A11yKeeper` 同理，需要一次性授予 `WRITE_SECURE_SETTINGS`（普通权限弹窗无法授予；设置页可复制 `adb shell pm grant ...` 命令，或通过 Shizuku 一键授予）。开启后，系统把 DSH Lite 从无障碍列表移除或服务长时间未连接时，会在打开 App 时写回/重绑；因此**在系统设置里关闭“屏幕读取”会被自动重新打开**，要停用请在 DSH Lite 设置页关闭此功能。强制停止 App 后无障碍仍会被系统清掉，重新打开 DSH Lite 才会恢复。未授予该权限时自动恢复不会生效，行为与之前相同。
 - **Android 17 手动开启无障碍仍在排查（0.9.2 实验）**：用户在 vivo V2546A / Android 17 上反馈杀掉进程后，手动在系统设置打开无障碍会立刻被系统解除；原始列表是完整格式、诊断时各状态均为 true。0.9.2 将发布包从 debug 改为 release（不可调试，同一签名），并把无障碍服务配置对齐 DSH Go（`isAccessibilityTool=false`、`notificationTimeout=0`、更多事件类型 / flags、Android 13+ 的 `flagInputMethodEditor`、调用 `super.onServiceConnected()`）；诊断新增构建类型与 `ACCESS_RESTRICTED_SETTINGS` 状态。是否解决仍需真机确认。
+- **无障碍诊断始终可用（0.9.3）**：设置页新增固定按钮“无障碍诊断（始终可用）”，即使“屏幕读取（无障碍）”当前未开启也能打开诊断并复制；诊断新增 `AccessibilityManager` 已启用服务 ID，并为受限设置状态增加多种读取方式的回退与失败原因。无障碍日志的 connected / interrupted / unbound / destroyed 事件增加进程 pid、系统 `accessibility_enabled`、原始 `enabled_accessibility_services` 与 `AccessibilityManager` 服务 ID，便于区分“系统移除设置”“同时段 unbound/重绑”和“进程被杀后新进程无法绑定”。
 - **发布构建**：从 0.9.2 起 GitHub Release 的 APK 是 release 构建（`android:debuggable=false`），与 DSH Go 一致；此前 0.8.x–0.9.1 发布的是 debug 构建。CI 仍构建 debug APK 作为开发产物。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
 - 首次解压约 1.3 GB，需要约 2 GB 可用空间；APK 约 190 MB。
@@ -88,7 +90,7 @@
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.9.2-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.9.3-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
@@ -130,7 +132,7 @@ python3 scripts/check_version.py
 ```
 
 - 单元测试（JVM，无需模拟器）：`FileNames` 文件名清洗、`SafePaths` SAF 相对路径校验、`SensitiveRules` 敏感应用/关键词规则、`StartupTheme` YAML 主题解析、`ComponentIds` 无障碍/通知监听服务名全短格式、`SandboxProbeOutput` Landlock 探测输出、`KeeperPlan` 无障碍自动恢复状态机。
-- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 26 warnings。
+- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 27 warnings。
 - `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致。
 
 ### 本地

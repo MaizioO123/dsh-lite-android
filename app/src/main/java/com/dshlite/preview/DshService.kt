@@ -61,6 +61,12 @@ class DshService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            // Never auto-start the engine from a system-created null intent.
+            stopForeground(true)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             stopping = true
             thread(name = "dsh-stop") {
@@ -97,6 +103,26 @@ class DshService : Service() {
         startForeground(NOTIF_ID, buildNotification("正在启动 DSH 引擎…"))
         thread(name = "dsh-engine") { runEngine() }
         return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiping the app from recents must stop the engine and clear its
+        // foreground notification; a background service must not keep the
+        // engine alive after the user explicitly dismissed the app.
+        stopping = true
+        thread(name = "dsh-task-removed") {
+            runCatching { stopEngine() }
+            releaseWakeLock()
+            EngineState.phase = "stopped"
+            EngineState.status = "已停止"
+            EngineState.url = null
+            runCatching { stopForeground(true) }
+            runCatching {
+                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID)
+            }
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +16,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -39,6 +42,7 @@ import java.net.URLDecoder
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.abs
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
@@ -49,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var buttonRow: LinearLayout
     private lateinit var retryButton: Button
     private lateinit var logButton: Button
+    private var settingsFab: View? = null
     private val handler = Handler(Looper.getMainLooper())
     private var loadedUrl: String? = null
     private var extracting = false
@@ -217,6 +222,71 @@ class MainActivity : Activity() {
         overlay.addView(settingsButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
 
+        // Keep a small draggable entry to the native settings page visible above
+        // the official Web UI; the loading overlay already has its own button.
+        val fab = TextView(this).apply {
+            text = "⚙ 设置"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(if (startupDark) DARK_TEXT else LIGHT_TEXT)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(18).toFloat()
+                setColor(if (startupDark) 0xCC20242C.toInt() else 0xCCFFFFFF.toInt())
+                setStroke(dp(1), if (startupDark) 0xFF3A404C.toInt() else 0xFFD0D4DA.toInt())
+            }
+            elevation = dp(4).toFloat()
+            alpha = 0.9f
+            contentDescription = "打开 DSH Lite 设置"
+        }
+        settingsFab = fab
+        root.addView(fab, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        fab.post {
+            fab.x = (root.width - fab.width - dp(10)).coerceAtLeast(0).toFloat()
+            fab.y = dp(88).toFloat()
+        }
+        fab.setOnClickListener {
+            startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+        }
+        fab.setOnTouchListener(object : View.OnTouchListener {
+            private var startRawX = 0f
+            private var startRawY = 0f
+            private var startX = 0f
+            private var startY = 0f
+            private var dragging = false
+            private val slop = ViewConfiguration.get(this@MainActivity).scaledTouchSlop
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startRawX = event.rawX
+                        startRawY = event.rawY
+                        startX = v.x
+                        startY = v.y
+                        dragging = false
+                        v.alpha = 1f
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - startRawX
+                        val dy = event.rawY - startRawY
+                        if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
+                        if (dragging) {
+                            v.x = (startX + dx).coerceIn(0f, (root.width - v.width).coerceAtLeast(0).toFloat())
+                            v.y = (startY + dy).coerceIn(0f, (root.height - v.height).coerceAtLeast(0).toFloat())
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.alpha = 0.9f
+                        if (!dragging) v.performClick()
+                    }
+                }
+                return true
+            }
+        })
+        fab.visibility = View.GONE
+
         setContentView(root)
     }
 
@@ -339,6 +409,7 @@ class MainActivity : Activity() {
             }
             "idle" -> statusText.text = "准备中…"
         }
+        settingsFab?.visibility = if (overlay.visibility == View.GONE) View.VISIBLE else View.GONE
     }
 
     private fun readLogTail(maxChars: Int = 1500): String {

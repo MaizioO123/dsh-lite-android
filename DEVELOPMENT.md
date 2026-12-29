@@ -1,6 +1,6 @@
 # DSH Lite for Android — 开发记录
 
-> 最后更新：2026-12-29。当前已发布版本 **0.9.2**（排查 Android 17 手动开启无障碍：release 构建、无障碍配置对齐 DSH Go、诊断增加构建类型/受限设置；0.9.0 为 Landlock 沙盒、0.9.1 为自动恢复）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
+> 最后更新：2026-12-29。当前已发布版本 **0.9.3**（无障碍诊断入口始终可用 + 日志状态快照；0.9.2 为 release 构建与配置对齐 DSH Go；0.9.0 为 Landlock 沙盒、0.9.1 为自动恢复）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
 
 ## 1. 项目定位与硬约束
 
@@ -28,6 +28,7 @@
 - 环境变量：`DSH_PERMISSION_MODE` 在启动时按探测结果设置（Landlock 可用 → `workspace-write`，否则 `danger-full-access`，审批始终 `ask`）；`NODE_OPTIONS=--dns-result-order=ipv4first --import=/opt/dsh-lite/direct/proot-dns.mjs`。
 - 运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止/退出时释放）。
 - 引擎异常退出后等待 3 秒自动重启一次；自动重启后再次失败进入错误页并显示原因；每次手动启动重置计数。自动重启只针对 App 进程仍存活时引擎子进程退出；整个 App 进程被杀（例如部分 ROM 从最近任务划掉）不会自动恢复。
+- 任务移除行为（0.9.3）：`DshService` 声明 `android:stopWithTask="true"` 并覆盖 `onTaskRemoved`；用户从最近任务划掉 App 时停止引擎、释放 WakeLock、`stopForeground(true)` + `NotificationManager.cancel(NOTIF_ID)` 移除通知并 `stopSelf`。`onStartCommand` 收到系统 null intent 时也不再启动引擎（`START_NOT_STICKY`）。此前没有 `stopWithTask`/`onTaskRemoved`，划掉任务不会停止前台服务，所以通知/引擎会继续存在；这是实现行为，不是系统自动重启。
 - 通知栏：引擎常驻通知“打开 / 设置 / 停止”。通知权限在 Android 13+ 需要用户开启（设置页有“应用通知（授权提醒）”项）。
 - 日志：`files/logs/dsh.log`（脱敏、轮转约 4 MB）、`files/logs/extract.log`、`files/logs/control.log`（手机操控审计）。
 
@@ -91,6 +92,10 @@
 - 无障碍/通知监听判断使用 `ComponentIds` 解析全/短格式组件名（如 `pkg/pkg.Service` 与 `pkg/.Service`），并参考 `AccessibilityManager` 已启用列表与实际连接状态；避免系统已启用时误报未授权。
 - **0.8.2 根因结论（已修正）**：短格式兼容、`AccessibilityManager` 列表、已连接实例三者都在 0.8.2 加入。当时把改善归因于“短格式误判”没有用户真机原始 `enabled_accessibility_services` 证据；2026-12-29 用户 vivo V2546A / Android 17 (SDK 37) 的诊断显示原始列表是完整格式 `com.dshlite.preview/com.dshlite.preview.DshAccessibilityService`，且 `inSettingsList / reportedByManager / instance!=null` 全为 true。**短格式不是这次 vivo 现象的原因**，应撤回该根因说法。同期 `accessibility.log` 显示服务多次在 `connected` 后 0.5–1 秒内被 `unbound`/`destroyed`，9–18 秒后又重连；该快照中无 `keeper:` 行，自动恢复可能未开启或未授予 `WRITE_SECURE_SETTINGS`。需要继续确认这些 unbind 是用户手动切换、系统策略还是进程被杀导致。
 - **0.9.2 排查方向（用户明确：先不研究自动恢复，手动开启必须可用）**：对比 DSH Go（`phone_accessibility_service.xml` / `xml-v33`、`PhoneA11yService.kt`、`build.gradle.kts`）：两边均 `minSdk 26 / targetSdk 28`；DSH Go 无障碍配置含 `isAccessibilityTool=false`、`notificationTimeout=0`、事件类型 `typeWindowsChanged|typeViewTextChanged|typeViewTextSelectionChanged|typeViewScrolled`（加上窗口状态/内容变化），Android 13+ 的 flags 额外含 `flagInputMethodEditor`，并在 `onServiceConnected` 调 `super.onServiceConnected()`。DSH Lite 0.9.1 及之前缺这些，且发布 APK 是 **debug 构建（application-debuggable=true）**；DSH Go 发布包是 release（不可调试）。0.9.2 对齐无障碍配置并首次发布 **release 构建**（同签名），诊断加入构建类型、`ACCESS_RESTRICTED_SETTINGS` appop 与 packageSource。上述差异是否能改善 Android 17 上手动开启后立即被系统 unbound，尚需真机确认。
+- **0.9.3 诊断入口与设置入口修复**：用户反馈“打不开无障碍时没有诊断选项”。根因是 `handleAccessibility` 在 `isGranted=false` 分支的弹窗只有“去开启 / 打开应用信息 / 取消”，没有诊断入口；只有已开启或已列出未连接状态才有。0.9.3 在设置页权限列表下新增固定按钮“无障碍诊断（始终可用）”，未开启弹窗的“取消”改为“诊断”；诊断新增 `AccessibilityManager 已启用服务 ID`，受限设置读取尝试 raw/rawBare/typed/typedUpper 四种方式并显示失败原因。`DshAccessibilityService` 的 connected/interrupted/unbound/destroyed 日志追加 `pid / sysEnabled / amEnabled / enabledList / managerServices` 快照。
+- **0.9.3 状态误报修复**：用户 0.9.2 真机诊断出现 `accessibility_enabled=0`、`AccessibilityManager.isEnabled=false`、`reportedByManager=false`、服务未连接，但 `enabled_accessibility_services` 仍保留完整服务名；旧 `isEnabled()` 只看列表所以“综合判断”误报 true。0.9.3 改为：已连接实例直接 true；否则必须 `AccessibilityManager.isEnabled == true`，再接受设置列表或 `AccessibilityManager` 已启用列表。此修复不代表手动开启已经修好，只是不再把系统已关闭误报为已开启。
+- **App 内设置入口（0.9.3）**：用户反馈设置入口只在启动加载页出现，进入 Web UI 后找不到。原因：`MainActivity` 的“应用设置”按钮放在 `overlay` 加载层里，WebView 加载后被整体隐藏；WebView 层没有常驻入口。0.9.3 在 `MainActivity` 的根 `FrameLayout` 最上层新增可拖动的“⚙ 设置”悬浮按钮（右上区域初始位置，`GONE` 直到 WebView 显示；点击打开 `SettingsActivity`；可拖动避免遮挡 DSH 界面），加载页按钮保留；通知栏“设置”动作和长按图标的“运行状态”快捷方式继续保留。不是有意隐藏，是实现遗漏。
+- **任务划掉仍显示通知（0.9.3）**：用户反馈手动划掉最近任务后仍出现“DSH 运行中”通知、但以为服务已停。原因：`DshService` 没有 `android:stopWithTask="true"`、没有 `onTaskRemoved`，前台服务不随任务移除而停止（Android 默认行为），引擎/通知会继续；这不是自动重启。0.9.3 改为划掉任务即停止引擎并清通知（见生命周期一节）。
 - **自动恢复无障碍（0.9.1，默认关闭）**：`AccessibilityKeeper` + `KeeperPlan`，偏好键 `a11y_auto_restore`（DataPermissions.PREFS，默认 false）。仅当已授予 `WRITE_SECURE_SETTINGS` 且开关开启时生效：系统把本服务从 `enabled_accessibility_services` 删除 → ADD 写回完整组件名并设 `accessibility_enabled=1`；仍在列表但超过 10 秒未连接 → REBIND（移除、等 1 秒、写回并置 enabled=1）；连续写退避 5s→10min，服务稳定 60s 后清零；写回内容保留其他无障碍服务，兼容短格式条目。触发点：MainActivity.onCreate、SettingsActivity.onResume、DshService 每 5 秒循环。结果写入 `files/logs/accessibility.log`（`keeper: ...`）。**开启后用户在系统设置里关闭“屏幕读取”也会被自动重新打开**，必须在 DSH Lite 设置页关闭自动恢复；强制停止后系统清除无障碍，重新打开 DSH Lite 才恢复。未授予权限时不影响原有行为。
 - 权限与 Shizuku：清单声明 `WRITE_SECURE_SETTINGS`（受保护权限）与 `moe.shizuku.manager.permission.API_V23`，并注册 `rikka.shizuku.ShizukuProvider`；依赖 `dev.rikka.shizuku:api/provider:13.1.5`。设置页“自动恢复无障碍”弹窗可复制 `adb shell pm grant com.dshlite.preview android.permission.WRITE_SECURE_SETTINGS`；或点“通过 Shizuku 授予”：`ShizukuGrant` 请求 Shizuku 权限，绑定 `SecureSettingsGrantService`（Shizuku UserService，shell/root 进程，AIDL `ISecureSettingsGrant`），执行 `pm grant --user <id> <本包> WRITE_SECURE_SETTINGS`，调用前校验 caller UID 与包名。Shizuku 未运行时应用不崩溃，回退显示 ADB 命令。手机操控本身不依赖 Shizuku。
 - 悬浮确认窗：`SYSTEM_ALERT_WINDOW`，用于在操控其他应用时显示确认弹窗。
@@ -126,7 +131,7 @@ python3 scripts/check_version.py
 ```
 
 - JVM 单元测试（41 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）、`SandboxProbeOutputTest`（6）、`KeeperPlanTest`（6）。
-- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 26 warnings（硬编码中文文本等警告）。
+- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 27 warnings（硬编码中文文本等警告）。
 - 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
 
 ### 构建 APK
@@ -175,6 +180,7 @@ bash runtime/install-assets.sh
 - 无障碍自动恢复：0.9.1 在 Android 15 x86_64 模拟器实测——先 `pm grant WRITE_SECURE_SETTINGS` 并在设置页开启自动恢复；`am force-stop` 后系统把 `enabled_accessibility_services` 清成 null、`accessibility_enabled=0`；重新打开 DSH Lite 后 keeper 写回 `com.dshlite.preview/com.dshlite.preview.DshAccessibilityService`、置 `accessibility_enabled=1`，`dumpsys accessibility` 显示服务已绑定，`accessibility.log` 有 `keeper: re-added ...`。撤销权限后设置页显示“已开启但缺少系统设置权限”，授权弹窗显示 ADB 命令和 Shizuku 未运行提示，App 不崩溃。**Shizuku 一键授予的真机流程未实测**（编译打包通过；需设备已启动 Shizuku）。对照 DSH Go 源码：其 `A11yKeeper` 同样依赖 `WRITE_SECURE_SETTINGS`（Shizuku / 自连 ADB / root 授予）且仅在其手机操控总开关开启时自动写回/重绑；0.9.1 因手机操控总开关按设计不持久化，改用独立默认关闭的持久偏好作为同意开关。
 - vivo V2546A / Android 17 (SDK 37) 用户诊断（2026-12-29）：无障碍诊断显示 `accessibility_enabled=1`，原始列表为完整格式，`inSettingsList=true`、`reportedByManager=true`、`instance!=null=true`、`AccessibilityManager.isEnabled=true`；`accessibility.log` 末尾多次出现 `service connected` 后 0.5–1 秒内 `service unbound`/`service destroyed`，9–18 秒后再次 `service connected`；该片段无 `keeper:` 行。`dsh.log` 中 `sandbox: landlock=available (landlock: fully enforced); permissionMode=workspace-write`，说明 Android 17 真机 Landlock 可用。待用户确认自动恢复开关/权限与失败时刻的开关表现，再定下一步。
 - 0.9.2 验证：`assembleArm64Release` / `assembleX64Release` 成功，APK versionCode 17 / versionName 0.9.2，`aapt2 dump badging` 无 `application-debuggable`（release 不可调试），签名证书 SHA-256 与之前相同（`15756aaf...9194fae`），可覆盖安装旧版保留数据。Android 15 x86_64 模拟器安装 release x64 后正常启动引擎与前台服务；`dumpsys accessibility` 显示绑定服务 `capabilities=161`、`notificationTimeout=0`、事件类型含 `TYPE_VIEW_TEXT_CHANGED|TYPE_WINDOW_STATE_CHANGED|TYPE_WINDOW_CONTENT_CHANGED|TYPE_VIEW_SCROLLED|TYPE_VIEW_TEXT_SELECTION_CHANGED|TYPE_WINDOWS_CHANGED`；诊断显示“构建类型：release（不可调试）”，`受限设置状态` 在模拟器上为 `未知（mode=null）`（未崩溃）。真机手动授权效果待用户测试。
+- 0.9.3 验证：用户真机确认 0.9.2 的 release 构建 + DSH Go 对齐配置仍未解决手动开启问题（“覆盖安装后首次打开已授权可用，杀一次进程后再也打不开”），因此 release/debug 与无障碍配置差异不是原因。0.9.3 仅修复诊断入口并补充日志快照，不宣称修复手动开启；后续按受限设置/Android 17 系统策略方向排查。
 - 不包含 Shizuku / ADB。
 
 ## 9. 待办 / 路线图

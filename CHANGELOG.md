@@ -1,5 +1,19 @@
 # 更新日志
 
+## [0.9.3] - 2026-12-29
+
+### 修复
+- 无障碍诊断入口始终可用：此前“屏幕读取（无障碍）”处于未开启状态时，点击只会弹出“去开启 / 打开应用信息 / 取消”，没有诊断入口；用户无法在系统拒绝开启的状态下拿到系统设置和日志。0.9.3 在设置页新增固定按钮“无障碍诊断（始终可用）”，未开启弹窗的“取消”改为“诊断”。
+- 修复无障碍状态误报：真机诊断显示系统 `accessibility_enabled=0`、`AccessibilityManager.isEnabled=false`、服务未连接，但 `enabled_accessibility_services` 仍留着服务名时，旧 `isEnabled()` 只看列表会误报“综合判断：true”。现改为：已连接实例直接 true，否则必须 `AccessibilityManager.isEnabled == true` 才接受列表; 系统总开关关闭时返回 false。
+- App 内设置入口：此前“应用设置”只在启动加载页的 overlay 中，进入 WebView 后整个加载层隐藏，就找不到设置入口（只能靠通知栏“设置”动作或长按应用图标的“运行状态”快捷方式）。0.9.3 在 WebView 之上新增可拖动的“⚙ 设置”悬浮按钮，初始位于右上区域，点击打开原生设置页；加载页按钮及通知/快捷方式入口保留。这是实现遗漏，不是有意隐藏。
+- 修复手动划掉最近任务后引擎/通知仍存在：`DshService` 原来没有 `stopWithTask`/`onTaskRemoved`，划掉任务不会停止前台服务（不是自动重启）。0.9.3 设置 `android:stopWithTask="true"`，在 `onTaskRemoved` 中停止引擎、释放 WakeLock、移除前台通知并 `stopSelf`；`onStartCommand` 对系统 null intent 直接停止，不再启动引擎。
+- 无障碍诊断新增 `AccessibilityManager 已启用服务` ID 列表；受限设置状态读取增加 raw / rawBare / typed / typedUpper 四种方式回退，并把失败原因显示出来。
+- `DshAccessibilityService` 的 connected / interrupted / unbound / destroyed 日志追加状态快照：`pid`、`sysEnabled`、`amEnabled`、原始 `enabled_accessibility_services`、`AccessibilityManager` 服务 ID。
+
+### 说明
+- 0.9.2 的 release 构建与无障碍配置对齐 DSH Go 已由用户真机确认**没有解决问题**：覆盖安装后首次打开无障碍直接是已授权可用状态，杀一次进程后就再也打不开；因此 release/debug 与无障碍配置差异不是根因。
+- 本版不宣称修复手动开启问题，只修复诊断可见性并补充排查数据；继续按 Android 17 / vivo 的受限设置、系统安全策略方向排查。
+
 ## [0.9.2] - 2026-12-29
 
 > 排查 Android 17 手动开启无障碍后立即被系统解除的问题：发布包改为 release（不可调试）构建，无障碍服务配置对齐 DSH Go，诊断新增构建类型与受限设置状态。自动恢复暂不作为本版重点。
