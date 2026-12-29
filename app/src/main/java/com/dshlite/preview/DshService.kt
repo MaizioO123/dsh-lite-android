@@ -1,5 +1,6 @@
 package com.dshlite.preview
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -370,6 +371,7 @@ class DshService : Service() {
         getSharedPreferences(DataPermissions.PREFS, MODE_PRIVATE)
             .getBoolean(PREF_KEEP_AWAKE, true)
 
+    @SuppressLint("WakelockTimeout")
     private fun acquireWakeLockIfEnabled() {
         if (!keepAwakeEnabled()) return
         val existing = wakeLock

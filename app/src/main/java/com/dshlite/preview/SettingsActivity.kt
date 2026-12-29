@@ -1,5 +1,6 @@
 package com.dshlite.preview
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.AppOpsManager
@@ -30,14 +31,16 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
  * Minimal runtime operations page: status, start/stop/restart, rebuild runtime
  * (keeping user data), logs, and the battery-optimization shortcut.
  */
+@SuppressLint("SetTextI18n")
 class SettingsActivity : Activity() {
     private var darkTheme = false
     private lateinit var statusText: TextView
@@ -51,9 +54,15 @@ class SettingsActivity : Activity() {
     private lateinit var scrollView: ScrollView
     private val permissionButtons = LinkedHashMap<String, Button>()
     private var autoRestoreButton: Button? = null
+    private var vivoGuideText: TextView? = null
     private var pendingRuntimePermission: String? = null
     private var rebuilding = false
     private var waitingForRestart = false
+    private var dataOp: String? = null
+    private var dataOpRestart = false
+    private var dataOpTemp: File? = null
+    private var pendingRuntimePack: File? = null
+    private var pendingRuntimeSpec: RuntimeSpec? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private val refreshRunnable = object : Runnable {
@@ -177,12 +186,47 @@ class SettingsActivity : Activity() {
         column.addView(rebuildButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
 
+        val importRuntimeButton = Button(this).apply {
+            text = "导入运行时更新（ZIP，无需重装 APK）"
+            setOnClickListener { chooseRuntimePack() }
+        }
+        column.addView(importRuntimeButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        val userDataTitle = TextView(this).apply {
+            text = "用户数据"
+            textSize = 18f
+            setTextColor(fg)
+            setPadding(0, dp(26), 0, 0)
+        }
+        column.addView(userDataTitle)
+        val userDataNote = TextView(this).apply {
+            text = "备份包含 DSH 配置、登录凭据、会话和 /root/workspace；恢复会替换当前用户数据。操作前会自动停止引擎，完成后按原状态启动。"
+            textSize = 12f
+            setTextColor(sub)
+            setLineSpacing(0f, 1.25f)
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        column.addView(userDataNote)
+        val backupButton = Button(this).apply {
+            text = "备份用户数据（ZIP）"
+            setOnClickListener { confirmBackup() }
+        }
+        column.addView(backupButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        val restoreDataButton = Button(this).apply {
+            text = "恢复用户数据（ZIP）"
+            setOnClickListener { confirmRestore() }
+        }
+        column.addView(restoreDataButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
         val logButton = Button(this).apply {
             text = "查看 / 复制 / 分享日志"
             setOnClickListener { showLogDialog() }
         }
         column.addView(logButton, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
 
         val batteryButton = Button(this).apply {
             text = "电池优化设置"
@@ -285,6 +329,26 @@ class SettingsActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(4)
         })
+        if (DeviceHints.shouldShowVivoA11yGuide(Build.MANUFACTURER, Build.VERSION.SDK_INT)) {
+            vivoGuideText = TextView(this).apply {
+                textSize = 12f
+                setTextColor(if (darkTheme) Color.parseColor("#FFB74D") else Color.parseColor("#B45309"))
+                setLineSpacing(0f, 1.25f)
+                setPadding(dp(4), dp(10), dp(4), dp(4))
+            }
+            vivoGuideText?.let { column.addView(it) }
+            val copyGrantButton = Button(this).apply {
+                text = "复制自动恢复授权命令（ADB）"
+                textSize = 13f
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    copyCommand("adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS")
+                }
+            }
+            column.addView(copyGrantButton, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        }
 
         val controlTitle = TextView(this).apply {
             text = "手机操控"
@@ -294,7 +358,7 @@ class SettingsActivity : Activity() {
         }
         column.addView(controlTitle)
         val controlNote = TextView(this).apply {
-            text = "总开关默认关闭。读取界面（ui_dump / current_app）只需“屏幕读取（无障碍）”；截图、点击、滑动、输入和打开应用需要总开关，并且每次都会在手机上弹窗确认。敏感界面（系统设置、权限/安装、支付/银行/验证码等）会被拦截；所有调用写入本地审计日志。"
+            text = "总开关默认关闭。读取界面（ui_dump / current_app）只需“屏幕读取（无障碍）”；截图、点击、滑动、输入和打开应用需要总开关。默认每次都在手机上弹窗确认，可在“手机操控策略”里按类别调整；敏感界面（系统设置、权限/安装、支付/银行/验证码等）始终拦截。所有调用写入本地审计日志。"
             textSize = 12f
             setTextColor(sub)
             setLineSpacing(0f, 1.25f)
@@ -311,11 +375,32 @@ class SettingsActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(4)
         })
+        val policyButton = Button(this).apply {
+            text = "手机操控策略（应用允许/禁止清单、确认策略）"
+            textSize = 13f
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                startActivity(Intent(this@SettingsActivity, ControlPolicyActivity::class.java))
+            }
+        }
+        column.addView(policyButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
         val auditButton = Button(this).apply {
             text = "查看操控审计日志"
             setOnClickListener { showControlLogDialog() }
         }
         column.addView(auditButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        val exportAuditButton = Button(this).apply {
+            text = "导出操控审计日志（TXT）"
+            setOnClickListener { chooseControlLogTarget() }
+        }
+        column.addView(exportAuditButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
         })
@@ -333,17 +418,18 @@ class SettingsActivity : Activity() {
 
     private fun readRuntimeInfo(): String {
         return try {
-            val json = JSONObject(assets.open("runtime/manifest.json").bufferedReader().use { it.readText() })
+            val spec = RuntimeInstaller.currentSpec(this)
             val appVersion = runCatching {
                 packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
             }.getOrDefault("?")
             buildString {
                 append("App：DSH Lite ").append(appVersion).append('\n')
-                append("DSH：").append(json.optString("dshVersion", "?")).append('\n')
-                append("Node：").append(json.optString("nodeVersion", "?")).append('\n')
-                append("Ubuntu：").append(json.optString("ubuntuVersion", "?")).append('\n')
-                append("PRoot：").append(json.optString("prootVersion", "?")).append('\n')
-                append("ABI：").append(json.optString("abi", "?")).append('\n')
+                append("DSH：").append(spec.dshVersion).append('\n')
+                append("Node：").append(spec.nodeVersion).append('\n')
+                append("Ubuntu：").append(spec.ubuntuVersion).append('\n')
+                append("PRoot：").append(spec.prootVersion).append('\n')
+                append("ABI：").append(spec.abi).append('\n')
+                append("运行时来源：").append(if (RuntimeInstaller.isImportedRuntime(this@SettingsActivity)) "导入包（独立更新）" else "APK 内置").append('\n')
                 append("用户数据：userdata/（dsh + workspace，独立于运行时）")
             }
         } catch (_: Exception) {
@@ -384,6 +470,13 @@ class SettingsActivity : Activity() {
         }
         approvalText?.text = approvalSummary()
         autoRestoreButton?.text = autoRestoreLabel()
+        vivoGuideText?.let { guide ->
+            guide.text = DeviceHints.vivoA11yGuide(
+                Build.VERSION.SDK_INT,
+                AccessibilityKeeper.wanted(this),
+                AccessibilityKeeper.granted(this),
+            )
+        }
     }
 
     private fun autoRestoreLabel(): String {
@@ -520,7 +613,7 @@ class SettingsActivity : Activity() {
 
     private fun sendAction(action: String) {
         val intent = Intent(this, DshService::class.java).setAction(action)
-        if (action == DshService.ACTION_START && Build.VERSION.SDK_INT >= 26) {
+        if (action == DshService.ACTION_START) {
             startForegroundService(intent)
         } else {
             startService(intent)
@@ -528,7 +621,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun startEngine() {
-        if (rebuilding) return
+        if (rebuilding || dataOp != null) return
         if (EngineState.phase == "running" || EngineState.phase == "starting" || EngineState.phase == "installing") {
             Toast.makeText(this, "引擎正在运行或启动中", Toast.LENGTH_SHORT).show()
             return
@@ -541,13 +634,13 @@ class SettingsActivity : Activity() {
     }
 
     private fun stopEngine() {
-        if (rebuilding) return
+        if (rebuilding || dataOp != null) return
         waitingForRestart = false
         sendAction(DshService.ACTION_STOP)
     }
 
     private fun restartEngine() {
-        if (rebuilding || waitingForRestart) return
+        if (rebuilding || dataOp != null || waitingForRestart) return
         if (!RuntimeInstaller.isReady(this)) {
             Toast.makeText(this, "运行时尚未准备好，请先重建运行时", Toast.LENGTH_SHORT).show()
             return
@@ -573,7 +666,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun confirmRebuild() {
-        if (rebuilding) return
+        if (rebuilding || dataOp != null) return
         AlertDialog.Builder(this)
             .setTitle("重建运行时")
             .setMessage("将重新解压内置运行时（约 1.3 GB），期间会停止 DSH 引擎。\n\nDSH 的会话、设置、登录凭据和 /root/workspace 保存在独立的用户数据目录中，重建运行时不会动它们。\n\n继续吗？")
@@ -619,6 +712,7 @@ class SettingsActivity : Activity() {
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread
                     rebuilding = false
+                    versionText.text = readRuntimeInfo()
                     Toast.makeText(this, "运行时已重建，用户数据保留，正在启动引擎…", Toast.LENGTH_SHORT).show()
                     sendAction(DshService.ACTION_START)
                 }
@@ -632,6 +726,297 @@ class SettingsActivity : Activity() {
                 }
             }
         }, "runtime-rebuild").start()
+    }
+
+    // ---- user-data backup / restore, runtime update pack, and log export ----
+
+    private fun isDataBusy(): Boolean = rebuilding || dataOp != null
+
+    private fun engineActive(): Boolean =
+        EngineState.phase == "running" || EngineState.phase == "starting"
+
+    private fun confirmBackup() {
+        if (isDataBusy()) return
+        AlertDialog.Builder(this)
+            .setTitle("备份用户数据")
+            .setMessage("将打包 DSH 配置、登录凭据、会话和 /root/workspace，保存为你选择位置的 ZIP 文件。\n\n备份前会停止引擎，完成后按原状态启动。备份文件可能包含 API Key 和会话内容，请妥善保管。")
+            .setPositiveButton("继续") { _, _ -> startBackupFlow() }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun confirmRestore() {
+        if (isDataBusy()) return
+        AlertDialog.Builder(this)
+            .setTitle("恢复用户数据")
+            .setMessage("将用所选备份替换当前 DSH 配置、登录凭据、会话和 /root/workspace。\n\n恢复前会停止引擎；建议先备份当前数据。若备份文件校验失败，当前数据不会被改动。继续吗？")
+            .setPositiveButton("选择备份文件") { _, _ -> startRestoreFlow() }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun startBackupFlow() {
+        if (isDataBusy()) return
+        dataOp = OP_BACKUP
+        dataOpRestart = engineActive()
+        waitingForRestart = false
+        beginDataStop("正在停止引擎以备份用户数据…") {
+            try {
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_TITLE, "dsh-lite-backup-$stamp.zip")
+                }
+                startActivityForResult(intent, REQUEST_EXPORT_BACKUP)
+            } catch (e: Exception) {
+                finishDataOp("无法打开文件选择器：${e.message ?: e.javaClass.simpleName}", true)
+            }
+        }
+    }
+
+    private fun startRestoreFlow() {
+        if (isDataBusy()) return
+        dataOp = OP_RESTORE
+        dataOpRestart = engineActive()
+        waitingForRestart = false
+        beginDataStop("正在停止引擎以恢复用户数据…") {
+            try {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/zip"
+                }
+                startActivityForResult(intent, REQUEST_IMPORT_BACKUP)
+            } catch (e: Exception) {
+                finishDataOp("无法打开文件选择器：${e.message ?: e.javaClass.simpleName}", true)
+            }
+        }
+    }
+
+    /**
+     * If the engine was running, stop it (with DshService's stop action) and
+     * call [afterStop] once it reports stopped. Otherwise continue immediately.
+     * The data operation must already have set [dataOp].
+     */
+    private fun beginDataStop(status: String, afterStop: () -> Unit) {
+        if (dataOp == null) return
+        if (engineActive()) {
+            EngineState.phase = "installing"
+            EngineState.status = status
+            sendAction(DshService.ACTION_STOP)
+            waitForStopForData(afterStop, 0)
+        } else {
+            afterStop()
+        }
+    }
+
+    private fun waitForStopForData(afterStop: () -> Unit, attempt: Int) {
+        if (dataOp == null || isFinishing) return
+        if (EngineState.phase == "stopped") {
+            afterStop()
+            return
+        }
+        if (attempt >= 40) {
+            finishDataOp("停止引擎超时，请稍后重试", true)
+            return
+        }
+        handler.postDelayed({ waitForStopForData(afterStop, attempt + 1) }, 250)
+    }
+
+    private fun runBackupExport(uri: Uri) {
+        Thread({
+            try {
+                EngineState.phase = "installing"
+                EngineState.status = "正在备份用户数据…"
+                val output = contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("无法写入所选文件")
+                val info = output.use { out ->
+                    DataBackup.export(this, out, UserData.rootDir(this))
+                }
+                val restart = dataOpRestart
+                finishDataOp(
+                    "用户数据已备份：${info.entries} 个文件、${info.symlinks} 个符号链接" +
+                        if (restart) "，正在启动引擎…" else ""
+                )
+            } catch (e: Throwable) {
+                finishDataOp("备份失败：${e.message ?: e.javaClass.simpleName}", true)
+            }
+        }, "dsh-backup").start()
+    }
+
+    private fun runBackupRestore(uri: Uri) {
+        Thread({
+            try {
+                EngineState.phase = "installing"
+                EngineState.status = "正在读取备份文件…"
+                val temp = SafFiles.copyToTemp(this, uri, "dsh-backup-restore-")
+                dataOpTemp = temp
+                EngineState.status = "正在恢复用户数据…"
+                val info = DataBackup.restore(temp, UserData.rootDir(this)) { count ->
+                    EngineState.status = "正在恢复用户数据… 已处理 $count 个文件"
+                }
+                UserData.ensureMigrated(this)
+                val restart = dataOpRestart
+                finishDataOp(
+                    "用户数据已恢复：${info.entries} 个文件、${info.symlinks} 个符号链接" +
+                        if (restart) "，正在启动引擎…" else "，点击启动引擎后生效"
+                )
+            } catch (e: Throwable) {
+                finishDataOp("恢复失败：${e.message ?: e.javaClass.simpleName}", true)
+            }
+        }, "dsh-backup-restore").start()
+    }
+
+    private fun chooseRuntimePack() {
+        if (isDataBusy()) return
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+            }
+            startActivityForResult(intent, REQUEST_IMPORT_RUNTIME)
+        } catch (e: Exception) {
+            Toast.makeText(this, "无法打开文件选择器：${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Validate a selected pack in the background, then let the user confirm. */
+    private fun prepareRuntimePack(uri: Uri) {
+        if (isDataBusy()) {
+            Toast.makeText(this, "当前有其它数据操作在进行，请稍后再试", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Thread({
+            var temp: File? = null
+            try {
+                temp = SafFiles.copyToTemp(this, uri, "dsh-runtime-pack-")
+                val spec = RuntimePack.open(temp, RuntimeInstaller.detectAbi()).use { pack ->
+                    if (!pack.verifyRootfs()) {
+                        throw IllegalStateException("运行时包校验失败：rootfs 的 SHA-256 或大小不匹配")
+                    }
+                    pack.spec
+                }
+                val packFile = temp
+                runOnUiThread {
+                    if (isFinishing) {
+                        runCatching { packFile.delete() }
+                        return@runOnUiThread
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("导入运行时更新")
+                        .setMessage(
+                            "DSH ${spec.dshVersion} / Node ${spec.nodeVersion} / Ubuntu ${spec.ubuntuVersion}\n" +
+                                "ABI：${spec.abi}\n\n" +
+                                "将停止引擎并用该 rootfs 替换当前运行时；用户数据不变。\n" +
+                                "本次只更新 rootfs（Node/DSH/Ubuntu），PRoot 原生库仍随 APK；如果导入失败会自动回滚到旧运行时。\n\n" +
+                                "请只导入来自可信来源的运行时包。继续吗？"
+                        )
+                        .setPositiveButton("停止引擎并导入") { _, _ ->
+                            pendingRuntimePack = packFile
+                            pendingRuntimeSpec = spec
+                            beginRuntimeImport()
+                        }
+                        .setNegativeButton("取消") { _, _ -> runCatching { packFile.delete() } }
+                        .setOnCancelListener { runCatching { packFile.delete() } }
+                        .show()
+                }
+            } catch (e: Throwable) {
+                runCatching { temp?.delete() }
+                runOnUiThread {
+                    if (!isFinishing) {
+                        Toast.makeText(
+                            this,
+                            "运行时包无效：${e.message ?: e.javaClass.simpleName}",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+        }, "dsh-runtime-pack-preview").start()
+    }
+
+    private fun beginRuntimeImport() {
+        val pack = pendingRuntimePack
+        val spec = pendingRuntimeSpec
+        pendingRuntimePack = null
+        pendingRuntimeSpec = null
+        if (pack == null || spec == null) return
+        if (isDataBusy()) {
+            runCatching { pack.delete() }
+            Toast.makeText(this, "当前有其它数据操作在进行，请稍后再试", Toast.LENGTH_SHORT).show()
+            return
+        }
+        dataOp = OP_RUNTIME
+        dataOpRestart = engineActive()
+        dataOpTemp = pack
+        waitingForRestart = false
+        beginDataStop("正在停止引擎以导入运行时…") { runRuntimeImport() }
+    }
+
+    private fun runRuntimeImport() {
+        val pack = dataOpTemp
+        if (pack == null) {
+            finishDataOp("运行时导入失败：找不到更新包", true)
+            return
+        }
+        Thread({
+            try {
+                EngineState.phase = "installing"
+                EngineState.status = "正在导入运行时…"
+                val spec = RuntimeInstaller.importRuntimeZip(this, pack) { count ->
+                    EngineState.status = "正在导入运行时… 已处理 $count 个文件"
+                }
+                UserData.ensureMigrated(this)
+                val restart = dataOpRestart
+                finishDataOp(
+                    "运行时已导入：DSH ${spec.dshVersion} / Node ${spec.nodeVersion}" +
+                        if (restart) "，正在启动引擎…" else "，点击启动引擎后生效"
+                )
+            } catch (e: Throwable) {
+                finishDataOp("导入运行时失败：${e.message ?: e.javaClass.simpleName}", true)
+            }
+        }, "dsh-runtime-import").start()
+    }
+
+    /** End a data operation, clean its temp file and restart the engine if it was running. */
+    private fun finishDataOp(message: String, error: Boolean = false) {
+        val restart = dataOpRestart
+        val temp = dataOpTemp
+        dataOp = null
+        dataOpRestart = false
+        dataOpTemp = null
+        runCatching { temp?.delete() }
+        EngineState.phase = "stopped"
+        EngineState.status = if (error) "操作失败" else "已停止"
+        runOnUiThread {
+            if (!isFinishing) {
+                versionText.text = readRuntimeInfo()
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                refreshState()
+            }
+            if (restart && RuntimeInstaller.isReady(this)) {
+                sendAction(DshService.ACTION_START)
+            }
+        }
+    }
+
+    private fun readControlLog(): String {
+        val file = File(File(filesDir, "logs"), "control.log")
+        return if (file.isFile) runCatching { file.readText() }.getOrDefault("") else ""
+    }
+
+    private fun chooseControlLogTarget() {
+        try {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TITLE, "dsh-lite-control-log-$stamp.txt")
+            }
+            startActivityForResult(intent, REQUEST_EXPORT_CONTROL_LOG)
+        } catch (e: Exception) {
+            Toast.makeText(this, "无法打开文件选择器：${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun readLog(): String {
@@ -666,6 +1051,7 @@ class SettingsActivity : Activity() {
             .onFailure { Toast.makeText(this, "无法打开分享", Toast.LENGTH_SHORT).show() }
     }
 
+    @SuppressLint("BatteryLife")
     private fun openBatterySettings() {
         val pm = getSystemService(PowerManager::class.java)
         if (pm?.isIgnoringBatteryOptimizations(packageName) == true) {
@@ -706,7 +1092,7 @@ class SettingsActivity : Activity() {
             manufacturer.contains("oppo") || manufacturer.contains("oneplus") || manufacturer.contains("realme") ->
                 "OPPO / 一加 / realme：设置 → 应用管理 → DSH Lite → 耗电管理 / 允许后台运行 / 自启动；最近任务锁定。"
             manufacturer.contains("vivo") || manufacturer.contains("iqoo") ->
-                "vivo / iQOO：设置 → 应用与权限 → 权限管理 → 自启动 / 后台运行允许；电池 → 后台耗电管理 → 允许后台高耗电；最近任务锁定。若无障碍开关仍被系统自动关闭，可能是被后台清理或系统安全/限制名单拦截。"
+                "vivo / iQOO：设置 → 应用与权限 → 权限管理 → 自启动 / 后台运行允许；电池 → 后台耗电管理 → 允许后台高耗电；最近任务锁定。若手动开启的无障碍仍被系统清空，请使用设置页的“自动恢复无障碍”（需 WRITE_SECURE_SETTINGS）并保持引擎运行，而不是反复手动开启。"
             manufacturer.contains("samsung") ->
                 "三星：设置 → 应用程序 → DSH Lite → 电池 → 不受限制；关闭“休眠应用”。"
             else ->
@@ -747,7 +1133,7 @@ class SettingsActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("开启手机操控总开关")
-            .setMessage("开启后，DSH 的模型可以请求读取当前屏幕、截图，并执行点击、滑动、输入文本、返回/桌面按键和打开应用。\n\n· 每次截图或动作都会在手机上弹出原生确认框，由你选择“允许本次”或“拒绝”\n· 支付/密码/验证码等敏感界面会被拦截\n· 系统设置、权限/安装、银行/支付/验证器等应用会被拦截\n· 不允许操控 DSH Lite 自身界面\n· 所有调用写入本地审计日志\n\n关闭 App 进程后总开关会自动复位为关闭。确定开启？")
+            .setMessage("开启后，DSH 的模型可以请求读取当前屏幕、截图，并执行点击、滑动、输入文本、返回/桌面按键和打开应用。\n\n· 默认每次截图或动作都会在手机上弹出原生确认框，由你选择“允许本次”或“拒绝”（可在“手机操控策略”里按类别调整）\n· 支付/密码/验证码等敏感界面会被拦截\n· 系统设置、权限/安装、银行/支付/验证器等应用会被拦截\n· 不允许操控 DSH Lite 自身界面\n· 所有调用写入本地审计日志\n\n关闭 App 进程后总开关会自动复位为关闭。确定开启？")
             .setPositiveButton("开启") { _, _ ->
                 ControlGuard.setEnabled(this, true)
                 refreshState()
@@ -810,12 +1196,18 @@ class SettingsActivity : Activity() {
     private fun handleAccessibility(item: DataPermissions.Item) {
         val granted = DataPermissions.isGranted(this, item.key)
         val connected = DshAccessibilityService.isConnected()
+        val vivoNote = if (DeviceHints.shouldShowVivoA11yGuide(Build.MANUFACTURER, Build.VERSION.SDK_INT)) {
+            "\n\nvivo / Android 17 提示：手动开启可能在离开设置页或应用退到后台时被系统清空。" +
+                "请直接启用“自动恢复无障碍”并授予 WRITE_SECURE_SETTINGS（可用 ADB 命令或 Shizuku），然后保持引擎运行。"
+        } else {
+            ""
+        }
         if (!granted) {
             AlertDialog.Builder(this)
                 .setTitle("开启「${item.label}」")
                 .setMessage(item.explanation +
                     "\n\n提示：Android 13+ 侧载安装如果无障碍开关是灰色的或被自动弹回，请到 应用信息 → 右上角菜单 → 允许受限设置。\n" +
-                    "vivo/iQOO：还需允许自启动、允许后台高耗电、忽略电池优化，并在最近任务锁定。")
+                    "vivo/iQOO：还需允许自启动、允许后台高耗电、忽略电池优化，并在最近任务锁定。" + vivoNote)
                 .setPositiveButton("去开启") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
                 .setNeutralButton("打开应用信息") { _, _ -> openAppDetailsSettings() }
                 .setNegativeButton("诊断") { _, _ -> showAccessibilityDiagnostics() }
@@ -1109,19 +1501,58 @@ class SettingsActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_OPEN_TREE || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        val ok = SharedFiles.setTree(this, uri)
-        Toast.makeText(
-            this,
-            if (ok) "已选择目录：${SharedFiles.displayName(this) ?: uri.lastPathSegment}" else "无法持久化目录授权",
-            Toast.LENGTH_SHORT,
-        ).show()
-        refreshState()
+        when (requestCode) {
+            REQUEST_OPEN_TREE -> {
+                if (resultCode != RESULT_OK) return
+                val uri = data?.data ?: return
+                val ok = SharedFiles.setTree(this, uri)
+                Toast.makeText(
+                    this,
+                    if (ok) "已选择目录：${SharedFiles.displayName(this) ?: uri.lastPathSegment}" else "无法持久化目录授权",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                refreshState()
+            }
+            REQUEST_EXPORT_BACKUP -> {
+                if (dataOp != OP_BACKUP) return
+                val uri = data?.data
+                if (resultCode != RESULT_OK || uri == null) {
+                    finishDataOp("已取消备份")
+                } else {
+                    runBackupExport(uri)
+                }
+            }
+            REQUEST_IMPORT_BACKUP -> {
+                if (dataOp != OP_RESTORE) return
+                val uri = data?.data
+                if (resultCode != RESULT_OK || uri == null) {
+                    finishDataOp("已取消恢复")
+                } else {
+                    runBackupRestore(uri)
+                }
+            }
+            REQUEST_IMPORT_RUNTIME -> {
+                if (resultCode != RESULT_OK) return
+                val uri = data?.data ?: return
+                prepareRuntimePack(uri)
+            }
+            REQUEST_EXPORT_CONTROL_LOG -> {
+                if (resultCode != RESULT_OK) return
+                val uri = data?.data ?: return
+                try {
+                    SafFiles.writeText(this, uri, readControlLog().ifBlank { "（暂无操控记录）" })
+                    Toast.makeText(this, "操控审计日志已导出", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "导出失败：${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+            else -> return
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        versionText.text = readRuntimeInfo()
         AccessibilityKeeper.checkInBackground(this)
         handler.removeCallbacks(refreshRunnable)
         handler.post(refreshRunnable)
@@ -1136,6 +1567,13 @@ class SettingsActivity : Activity() {
         const val EXTRA_FOCUS_PERMISSION = "focus_permission"
         private const val REQUEST_RUNTIME_PERMISSION = 1001
         private const val REQUEST_OPEN_TREE = 1002
+        private const val REQUEST_EXPORT_BACKUP = 1003
+        private const val REQUEST_IMPORT_BACKUP = 1004
+        private const val REQUEST_IMPORT_RUNTIME = 1005
+        private const val REQUEST_EXPORT_CONTROL_LOG = 1006
+        private const val OP_BACKUP = "backup"
+        private const val OP_RESTORE = "restore"
+        private const val OP_RUNTIME = "runtime"
         private val DARK_BG = Color.parseColor("#111318")
         private val DARK_TEXT = Color.parseColor("#E6E8EC")
         private val DARK_SUBTEXT = Color.parseColor("#A0A8B5")

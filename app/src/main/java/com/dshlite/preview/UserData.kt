@@ -32,6 +32,9 @@ object UserData {
         val root = rootDir(context)
         val dsh = dshDir(context)
         val workspace = workspaceDir(context)
+        // A data restore uses root -> old, staging -> root. Recover a crash
+        // between those two renames before creating empty directories.
+        DataBackup.recoverInterrupted(root)
         if (!root.isDirectory && !root.mkdirs()) throw IllegalStateException("无法创建用户数据目录")
         if (!dsh.isDirectory && !dsh.mkdirs()) throw IllegalStateException("无法创建用户数据目录")
         if (!workspace.isDirectory && !workspace.mkdirs()) throw IllegalStateException("无法创建用户数据目录")

@@ -67,10 +67,10 @@
 <body>
 <header>
   <h1>DSH Lite for Android</h1>
-  <div class="ver">v0.9.4</div>
+  <div class="ver">v0.10.0</div>
   <p class="sub">把 <strong>DeepSeek Harness</strong> 装进 Android 手机和平板：离线自带 Ubuntu + Node + DSH 运行时，界面就是官方 Web UI；另加设备信息/数据读取工具和可选的手机操控（默认关闭，每次动作弹窗确认，敏感界面拦截）。</p>
   <div class="badges">
-    <span class="badge">DSH 0.4.0-rc.1</span>
+  <span class="badge">DSH 0.4.0-rc.2</span>
     <span class="badge">Node 24.22.3</span>
     <span class="badge">Android 8+</span>
     <span class="badge">arm64-v8a / x86_64</span>
@@ -97,18 +97,20 @@
 
   <h2>这一版有什么</h2>
   <ul>
-    <li><strong>内置运行时，不联网下载</strong>：Ubuntu Base 24.04.5 + Node 24.22.3 + <code>@deepseek-ai/dsh@0.4.0-rc.1</code> + Termux PRoot 5.1.107.106，APK 内置，不需要电脑 / Termux / root。</li>
+    <li><strong>内置运行时，不联网下载</strong>：Ubuntu Base 24.04.5 + Node 24.22.3 + <code>@deepseek-ai/dsh@0.4.0-rc.2</code> + Termux PRoot 5.1.107.106，APK 内置，不需要电脑 / Termux / root。运行时移除了 Node 头文件和 source map 等非运行必需内容，减小 APK 体积和首次解压量。</li>
     <li><strong>官方 Web UI</strong>：<code>dsh --profile web</code> 只监听 <code>127.0.0.1</code>，系统 WebView 加载官方界面，会话 / 模型设置 / 登录 / 流式输出都是官方的。</li>
     <li><strong>运行时与用户数据分离</strong>：运行时在 <code>files/runtime/rootfs</code>；DSH 数据在 <code>files/userdata/dsh</code>（绑定 <code>/root/.dsh</code>）与 <code>files/userdata/workspace</code>（绑定 <code>/root/workspace</code>）。升级自动迁移旧数据；重建 / 升级运行时采用完整解压后原子切换，失败可回滚，用户数据不受影响。</li>
     <li><strong>WebView 文件上传 / 下载</strong>：上传走系统文件选择器（支持 accept 类型与多选）；下载弹出系统“另存为”，支持 HTTP(S)（带 Cookie / Content-Disposition）、Blob、Data URL 与 content URI，无需存储权限。</li>
+    <li><strong>用户数据备份 / 恢复（0.10.0）</strong>：设置页把 DSH 配置、登录凭据、会话与 <code>/root/workspace</code> 导出为 ZIP，或从 ZIP 恢复；自动停止并按原状态启动引擎，失败保留旧数据。ZIP 记录符号链接与可执行位，只接受恢复目录内的相对符号链接。备份可能包含 API Key，请妥善保管。</li>
+    <li><strong>运行时独立更新（0.10.0）</strong>：设置页可导入 <code>manifest.json</code> + <code>rootfs-&lt;abi&gt;.tar.xz</code> 组成的运行时包，无需重装 APK；导入前校验 ABI、SHA-256、大小，停止引擎后原子替换 rootfs，失败自动回滚。只更新 rootfs（Node / DSH / Ubuntu），PRoot 原生库仍随 APK；导入版本在“重建运行时”前保持有效。</li>
     <li><strong>保活与自动恢复</strong>：运行期间默认持有 PARTIAL_WAKE_LOCK（可关闭），引擎异常退出 3 秒后自动重启一次；设置页提供按厂商 ROM 的后台保活指引。</li>
     <li><strong>下载进度与取消</strong>：HTTP(S) / content URI / Blob / Data URL 保存阶段由前台下载服务显示通知进度并可取消，取消或失败会删除未完成文件；Blob 分块读取不再有 50 MB 限制。</li>
     <li><strong>移动端细节</strong>：软键盘 adjustResize 不遮挡输入框；旋转保留 WebView 状态；DSH 主题变化实时同步状态栏 / 导航栏；手机宽度下官方 UI 自适应。</li>
-    <li><strong>手机操控（V2，默认关闭）</strong>：新增 8 个工具——<code>ui_dump</code>、<code>current_app</code>、<code>screen_shot</code>、<code>tap</code>、<code>swipe</code>、<code>input_text</code>、<code>press_key</code>、<code>open_app</code>（共 21 个）。需要无障碍“屏幕读取”和“悬浮确认窗”；总开关开启后每次截图/动作都在手机上弹窗确认，敏感应用与支付/验证码等界面会被拦截，模型不能操控 DSH Lite 自身界面；提供紧急停止与本地审计日志。</li>
+    <li><strong>手机操控（V2，默认关闭）</strong>：新增 8 个工具——<code>ui_dump</code>、<code>current_app</code>、<code>screen_shot</code>、<code>tap</code>、<code>swipe</code>、<code>input_text</code>、<code>press_key</code>、<code>open_app</code>（共 21 个）。需要无障碍“屏幕读取”和“悬浮确认窗”；总开关开启后默认每次截图/动作都在手机上弹窗确认，可在“手机操控策略”按类别调整；可维护额外的允许/禁止应用清单、开启仅允许清单模式，内置敏感应用始终禁止；审计日志可导出 TXT，模型不能操控 DSH Lite 自身界面；提供紧急停止。</li>
     <li><strong>只读设备工具（MCP）</strong>：原生 Kotlin 起本机 MCP 服务，DSH 通过 <code>@deepseek-ai/dsh-mcp-client</code> 接入。共 13 个只读工具：<code>device_info</code>（型号、Android 版本、屏幕/刷新率、CPU/内核、传感器、电量、存储、内存、网络等）、<code>installed_apps</code>、<code>notifications</code>、<code>usage_stats</code>、<code>clipboard</code>、<code>shared_files</code>、<code>photos</code>、<code>contacts_search</code>、<code>calendar_events</code>、<code>location</code>、<code>sms_search</code>、<code>call_log</code>、<code>system_info_permissions</code>。</li>
     <li><strong>数据权限</strong>：设置页“数据权限”区默认全部关闭；每次调用实时检查，未授权不返回数据，并（10 分钟内最多一次）发本地提醒通知，点击直达对应设置项。支持应用通知、相册、通知监听、使用情况访问、共享文件目录（SAF）、剪贴板（仅前台可读）、通讯录、日历、位置（单次）、短信、通话记录；授权前先说明用途，读取的数据会随对话发送给模型提供方。</li>
     <li><strong>自动恢复无障碍（默认关闭）</strong>：与 DSH Go 的 A11yKeeper 同理，授予 WRITE_SECURE_SETTINGS（ADB 命令或 Shizuku 一键授权）后可自动写回被系统移除的无障碍服务，或对留在列表但未连接的服务重新绑定。开启后在系统设置里关闭无障碍会被自动重新打开，需在 DSH Lite 设置页关闭此功能；强制停止后需重新打开 App 才会恢复。已在 vivo V2546A / Android 17 手机和 iQOO Pad Pro 8.8 平板上验证：系统清空后数秒内自动写回。</li>
-    <li><strong>Android 17 / vivo 无障碍（2026-12-30 已定位并验证规避）</strong>：vivo 会在离开无障碍详情页或应用退到后台时清空侧载应用的 DSH Lite 无障碍设置；手动重新开启会被系统打回。已实测有效方案：用 ADB 或 Shizuku 授予 <code>WRITE_SECURE_SETTINGS</code>，在 DSH Lite 设置页开启“自动恢复无障碍”，并保持引擎运行；系统清空后由 <code>DshService</code> 自动写回并重新绑定（平板约 3 秒、手机约 1 秒）。该保活只在引擎运行时生效；停引擎、划掉任务或强停 App 后需重新打开 DSH Lite 并启动引擎。系统设置里关闭无障碍会被自动重新打开，需先在 DSH Lite 设置页关闭自动恢复。</li>
+    <li><strong>Android 17 / vivo 无障碍（2026-12-30 已定位并验证规避）</strong>：vivo 会在离开无障碍详情页或应用退到后台时清空侧载应用的 DSH Lite 无障碍设置；手动重新开启会被系统打回。0.10.0 在 vivo / iQOO 的 Android 13+ 设备上会在设置页显示专门提示和“复制自动恢复授权命令”。已实测有效方案：用 ADB 或 Shizuku 授予 <code>WRITE_SECURE_SETTINGS</code>，在 DSH Lite 设置页开启“自动恢复无障碍”，并保持引擎运行；系统清空后由 <code>DshService</code> 自动写回并重新绑定（平板约 3 秒、手机约 1 秒）。该保活只在引擎运行时生效；停引擎、划掉任务或强停 App 后需重新打开 DSH Lite 并启动引擎。系统设置里关闭无障碍会被自动重新打开，需先在 DSH Lite 设置页关闭自动恢复。</li>
     <li><strong>生命周期</strong>：前台服务常驻通知（打开 / 停止）、启动失败页、查看日志、重试；日志 token 脱敏。</li>
     <li><strong>设置入口</strong>：加载页有“应用设置”；进入官方 Web UI 后，从通知栏“DSH Lite 运行中”通知的“设置”动作进入原生设置页，或长按应用图标的“运行状态”快捷方式进入。</li>
     <li><strong>工具审批与沙盒隔离</strong>：审批策略保持 <code>ask</code>。启动时探测 Landlock：支持的系统（Android 16+，内核启用 Landlock 且 seccomp 放行）新会话默认 <code>workspace-write</code>（bash 仅可写会话工作区、/tmp 与必要设备节点），不支持则自动回退 <code>danger-full-access</code> 并在设置页显示；沙盒只限制文件写入，不提供网络 / PID / 挂载隔离。</li>
@@ -136,13 +138,14 @@
   <h2>安装</h2>
   <ul>
     <li>到 <a href="https://github.com/MaizioO123/dsh-lite-android/releases">Releases</a> 下载：手机 / 平板选 <code>arm64</code>，x86_64 模拟器选 <code>x86_64</code>。</li>
-    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.9.4-arm64.apk</code>。</li>
+    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.10.0-arm64.apk</code>。</li>
     <li>首次启动等待解压（模拟器约 74 秒，约 1.3 GB，需约 2 GB 可用空间），进入官方 UI 后点 Add API Key 或 Sign in。</li>
   </ul>
 
   <div class="note">
     <strong>使用注意</strong>：核心功能已在 arm64 真机验证（登录、对话、基础系统信息读取、暗色模式）。
     <strong>沙盒隔离按设备能力自动启用</strong>：Android 16+（内核启用 Landlock 且系统 seccomp 放行）默认 <code>workspace-write</code>；旧系统自动回退为 <code>danger-full-access</code>，审批策略保持 ask（新会话生效）。
+    0.10.0 已通过 47 个 JVM 单测、6 个模拟器仪器测试与 lint 0 warnings；全新安装后可解压裁剪后的 DSH 0.4.0-rc.2 运行时并加载官方 Web UI。
     仍为自用项目，更多限制见 GitHub README。
   </div>
 
@@ -150,6 +153,7 @@
   <pre># Linux / WSL：生成两个 ABI 的运行时并放入 flavor
 bash runtime/build-runtime.sh arm64-v8a x86_64
 bash runtime/install-assets.sh
+bash runtime/make-pack.sh
 
 # 编译 APK
 ./gradlew :app:assembleArm64Debug :app:assembleX64Debug</pre>
@@ -158,8 +162,8 @@ bash runtime/install-assets.sh
   <h2>路线图</h2>
   <ul>
     <li>手机端更多体验细节（按真机反馈）</li>
-    <li>手机操控的更多场景与安全细化（可能加入 Shizuku/ADB 可选增强）</li>
-    <li>V2（另行评估）：手机操控（无障碍读屏 / 截图 / 点击 / 输入 / 启动应用），Shizuku / ADB 可选，以及需额外授权的信息读取</li>
+    <li>手机操控的更多场景与安全细化（更多应用策略 / 确认细项）</li>
+    <li>运行时更新包的在线下载与增量更新（当前支持本地可信 ZIP 导入）</li>
   </ul>
 
   <h2>许可证</h2>

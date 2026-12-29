@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">DSH Lite</string>
     <string name="settings_title">DSH Lite 设置</string>
+    <string name="control_policy_title">手机操控策略</string>
     <string name="shortcut_settings_short">运行状态</string>
     <string name="shortcut_settings_long">DSH Lite 运行状态与设置</string>
     <string name="accessibility_label">DSH Lite 屏幕读取</string>

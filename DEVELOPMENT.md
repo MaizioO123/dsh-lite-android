@@ -1,6 +1,6 @@
 # DSH Lite for Android — 开发记录
 
-> 最后更新：2026-12-30。当前已发布版本 **0.9.4**（移除 0.9.3 的悬浮设置按钮，设置入口改为通知栏“设置”动作/长按图标快捷方式；0.9.3 为诊断始终可用 + 状态修正 + 划掉任务即停；0.9.2 为 release 构建与配置对齐 DSH Go；0.9.0 沙盒、0.9.1 自动恢复）。**2026-12-30 结论：Android 17 / vivo 手动开启无障碍会在离开设置页/退后台时被系统清空；已用现有 0.9.4 的“自动恢复无障碍” + `WRITE_SECURE_SETTINGS` 在 V2546A 手机与 iPA2693 平板验证（引擎运行时清空后数秒写回）。用户明确不需要独立保活，不新增版本或 APK。** 本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
+> 最后更新：2026-12-30。当前已发布版本 **0.10.0**（内置 DSH 0.4.0-rc.2；用户数据 ZIP 备份/恢复；运行时更新包独立导入；手机操控应用/确认策略与审计导出；vivo / iQOO 无障碍 App 内引导；lint 0 warnings；6 个仪器测试）。0.9.4 及之前的历史见下文；**vivo 无障碍结论保留**：手动开启会被系统清空，现有“自动恢复无障碍” + `WRITE_SECURE_SETTINGS` 在 V2546A 手机与 iPA2693 平板验证有效，用户明确不需要独立保活。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
 
 ## 1. 项目定位与硬约束
 
@@ -99,6 +99,7 @@
 - **0.9.4 用户真机补充对照（2026-12-29，vivo V2546A / Android 17）**：用户报告（1）点通知栏“停止”停引擎后再重启，也会掉无障碍授权；（2）开启 Bitwarden 的无障碍后从最近任务划掉其进程，Bitwarden 的无障碍也会掉，但可以手动重新开启，并在下一次划掉进程前一直保持启用。说明“划掉进程后无障碍掉”在真机上并非 DSH Lite 独有，关键差异是 **Bitwarden 可手动重新开启，而 DSH Lite 被系统立刻打回**。检查 `DshService` 停止路径：`ACTION_STOP` 只停止引擎、释放 WakeLock、移除通知并 `stopSelf`，不调用 `disableSelf`/不清无障碍设置；停引擎后失去前台服务保护，可能被系统回收并触发同一限制（需真机日志确认）。检查 Bitwarden 上游 `accessibility_service.xml` 同样声明 `android:isAccessibilityTool="false"`；若其安装在 Play 商店，则安装来源/受限设置仍是首要怀疑点（`packageSource=4` 侧载）。下一步优先核对：Bitwarden 与 DSH Go 的安装来源；DSH Lite 应用信息⋮是否有“允许受限设置”及状态；若 DSH Go 也是侧载，其“允许受限设置”是否已允许，或其自动恢复/WSS 是否参与（此前未确认）。
 - **0.9.4 真机复现（2026-12-29 23:58，平板 iQOO Pad Pro 8.8 / iPA2693 / DPD2653，Android 17，DSH Lite 0.9.4）**：ADB 确认 `ACCESS_RESTRICTED_SETTINGS=allow`、`BIND_ACCESSIBILITY_SERVICE=allow`；Bitwarden 由 Play 商店安装（`com.android.vending`，packageSource=0），DSH Lite 由 Chrome/包安装器侧载（`com.android.packageinstaller`，packageSource=4）。现象：在系统“DSH Lite 屏幕读取”详情页把开关打开后，`enabled=1`、`Bound services` 包含 DSH Lite、`Binding/Crashed` 为空；**按一次返回离开详情页后 1 秒内**变为 `enabled=0`、服务列表为空、`Bound=0`，而 DSH Lite 进程（pid 8521）一直存活、未被杀。系统日志时间线：23:58:34.031 返回键 → 23:58:34.034 `VivoSubSettings` finish/onPause → 23:58:34.052 `A11yMonitor` 检测到无障碍设置变化 → 23:58:34.056 设置进程调用 `com.vivo.accessibility`。相反，用 adb 直接写 `enabled_accessibility_services` + `accessibility_enabled=1` 时服务可绑定并稳定保持 1–2 分钟（无人操作时），说明不是 DSH Lite 自身崩溃/主动关闭，而是 vivo 系统在离开设置页面/应用进入后台时清掉设置。该现象与公开报告 [vivo-a11y-clear-on-background](https://github.com/tiddlefox/vivo-a11y-clear-on-background)（vivo X200 Pro / OriginOS 5 / Android 15）高度吻合：报告称 vivo 的 WorkingStateManager/DelayGC 在应用进入后台时清空非白名单（侧载）App 的 `enabled_accessibility_services`，商店安装（如 Bitwarden）可保留；可用方案为商店白名单，或由持 `WRITE_SECURE_SETTINGS` 的常驻前台服务用 ContentObserver/高频 watchdog 回写。当前平板未查到该报告中的 `accessibility_report_black_names` 键或 `dgc_arg` 日志，故机制尚未在本机直接证实；但“侧载被清、商店安装保留、离开设置即清、进程存活”完全一致。DSH Lite 虽内置可选自动恢复（默认关闭，依赖 WSS），本机只看到 WSS 在 requested permissions，未确认已授予；且现有 keeper 线程在 `DshService` 内，引擎停止后也会停，不满足常驻 watchdog 需求。**结论：在该 ROM 上手动开启无法作为可靠方案；后续已验证现有自动恢复 + WSS 可规避，用户明确不需要独立保活（详见下条 2026-12-30）。** 未发布代码变更。
 - **2026-12-30 最终结论（用户确认视为修复）**：在平板 iQOO Pad Pro 8.8（iPA2693 / DPD2653）与手机 vivo V2546A（均为 Android 17，DSH Lite 0.9.4）上完成 WSS + 自动恢复验证。两台设备均已 `pm grant com.dshlite.preview android.permission.WRITE_SECURE_SETTINGS`（用户 0 `granted=true`），在 DSH Lite 设置页开启“自动恢复无障碍”，启动引擎让 `DshService` 前台运行；模拟系统清空（`accessibility_enabled=0` 后清空列表）后，平板约 3 秒、手机约 1 秒自动恢复为 `accessibility_enabled=1` / 列表含 DSH Lite / `Bound=1`，之后保持。手动开启仍会被 vivo 在离开详情页或应用退到后台时清空（已单次返回复现），`ACCESS_RESTRICTED_SETTINGS=allow`，不是 App 崩溃；与 OriginOS working-set/DelayGC 清理侧载应用的公开报告高度吻合，具体内部机制未直接证实。**限制**：自动恢复由 `DshService` 的 5 秒循环驱动，只在引擎运行时生效；停引擎、划掉任务或强停 App 后需重新打开 DSH Lite 并启动引擎；用户明确不需要独立常驻保活，所以不修改 `AccessibilityKeeper`、不新增服务、不发新版本。`WRITE_SECURE_SETTINGS` 授权重启后保留；App 不会开机自启，重启后需打开 App/启动引擎。系统无障碍页开关可能短暂显示关闭，以实际绑定或手机操控为准；在系统设置关闭无障碍会被自动重新打开，需先在 DSH Lite 设置页关闭自动恢复。**0.9.4 仍为当前版本，APK 和 App 代码未变。**
+- **0.10.0（2026-12-30）六项增强**：① 内置 DSH 从 0.4.0-rc.1 升级到 **0.4.0-rc.2**（Node/Ubuntu/PRoot 版本不变）；运行时移除 Node 头文件、文档与 `.map` source map（约 114 MB 未压缩），解压缓冲区 128→256 KB，以减小 APK 与首次解压量。② 新增用户数据 ZIP 备份/恢复：`DataBackup` 打包 `files/userdata`（dsh + workspace），通过 SAF 读写，记录符号链接和可执行位，拒绝路径穿越/未知条目/越界符号链接；恢复用 staging + 备份目录原子切换，失败保留旧数据；`UserData.ensureMigrated` 先调用 `DataBackup.recoverInterrupted`。③ 运行时独立更新：`RuntimeSpec` / `RuntimePack` 校验 manifest（schema 1、ABI、文件名、SHA-256、大小），`RuntimeInstaller` 维护 `files/runtime/active-manifest.json`，导入时从 ZIP 的 `rootfs` 条目解压到 staging、SHA 校验、原子切换并写入 active manifest，失败恢复旧 rootfs/manifest；导入的运行时在用户点击“重建运行时”前覆盖 APK 内置版本；Pack 格式为 `manifest.json` + `rootfs-<abi>.tar.xz`，生成脚本 `runtime/make-pack.sh`。④ vivo / iQOO Android 13+ 的 App 内引导：`DeviceHints` 在设置页显示说明并复制 ADB 命令；无障碍弹窗也提示自动恢复。⑤ 手机操控策略：`ControlPolicy` + `ControlPolicyActivity` 支持额外允许/禁止应用、仅允许清单模式（内置敏感应用始终禁止）、四类动作的逐次确认开关（默认全开）和审计日志导出 TXT；`SensitiveScreens` / `currentApp` / `openApp` 执行应用策略，`requireUserAllow` 按类别跳过弹窗但仍保留总开关、频率限制、敏感界面与审计；操控通知文案同步。⑥ 工程：lint 清理到 0 warnings；新增 6 个 JVM 单测（DeviceHints 2、RuntimeSpec 4）和 6 个仪器测试（ControlPolicy 2、DataBackup 2、RuntimePack 2）；CI 仍不运行仪器测试，需本地模拟器执行。版本号 0.10.0 / versionCode 20。
 - **任务划掉仍显示通知（0.9.3）**：用户反馈手动划掉最近任务后仍出现“DSH 运行中”通知、但以为服务已停。原因：`DshService` 没有 `android:stopWithTask="true"`、没有 `onTaskRemoved`，前台服务不随任务移除而停止（Android 默认行为），引擎/通知会继续；这不是自动重启。0.9.3 改为划掉任务即停止引擎并清通知（见生命周期一节）。
 - **自动恢复无障碍（0.9.1，默认关闭）**：`AccessibilityKeeper` + `KeeperPlan`，偏好键 `a11y_auto_restore`（DataPermissions.PREFS，默认 false）。仅当已授予 `WRITE_SECURE_SETTINGS` 且开关开启时生效：系统把本服务从 `enabled_accessibility_services` 删除 → ADD 写回完整组件名并设 `accessibility_enabled=1`；仍在列表但超过 10 秒未连接 → REBIND（移除、等 1 秒、写回并置 enabled=1）；连续写退避 5s→10min，服务稳定 60s 后清零；写回内容保留其他无障碍服务，兼容短格式条目。触发点：MainActivity.onCreate、SettingsActivity.onResume、DshService 每 5 秒循环。结果写入 `files/logs/accessibility.log`（`keeper: ...`）。**开启后用户在系统设置里关闭“屏幕读取”也会被自动重新打开**，必须在 DSH Lite 设置页关闭自动恢复；强制停止后系统清除无障碍，重新打开 DSH Lite 才恢复。未授予权限时不影响原有行为。
 - 权限与 Shizuku：清单声明 `WRITE_SECURE_SETTINGS`（受保护权限）与 `moe.shizuku.manager.permission.API_V23`，并注册 `rikka.shizuku.ShizukuProvider`；依赖 `dev.rikka.shizuku:api/provider:13.1.5`。设置页“自动恢复无障碍”弹窗可复制 `adb shell pm grant com.dshlite.preview android.permission.WRITE_SECURE_SETTINGS`；或点“通过 Shizuku 授予”：`ShizukuGrant` 请求 Shizuku 权限，绑定 `SecureSettingsGrantService`（Shizuku UserService，shell/root 进程，AIDL `ISecureSettingsGrant`），执行 `pm grant --user <id> <本包> WRITE_SECURE_SETTINGS`，调用前校验 caller UID 与包名。Shizuku 未运行时应用不崩溃，回退显示 ADB 命令。手机操控本身不依赖 Shizuku。
@@ -132,10 +133,12 @@
 python3 scripts/check_version.py
 ./gradlew :app:testArm64DebugUnitTest --stacktrace --no-daemon
 ./gradlew :app:lintArm64Debug --stacktrace --no-daemon
+./gradlew :app:connectedX64DebugAndroidTest --stacktrace --no-daemon   # 需要 x86_64 模拟器
 ```
 
-- JVM 单元测试（41 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）、`SandboxProbeOutputTest`（6）、`KeeperPlanTest`（6）。
-- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 26 warnings（硬编码中文文本等警告）。
+- JVM 单元测试（47 个）：原有 `FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）、`SandboxProbeOutputTest`（6）、`KeeperPlanTest`（6），加上 0.10.0 的 `DeviceHintsTest`（2）、`RuntimeSpecTest`（4）。
+- 仪器测试（6 个，AndroidX Test / `connectedX64DebugAndroidTest`）：`ControlPolicyInstrumentedTest`（2）、`DataBackupInstrumentedTest`（2）、`RuntimePackInstrumentedTest`（2）。CI 当前不运行仪器测试，需要在本地模拟器执行。
+- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）、`GradleDependency` / `AndroidGradlePluginVersion`（本地 SDK/AGP 工具链有意固定）；当前 **0 errors / 0 warnings**。
 - 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
 
 ### 构建 APK
@@ -143,6 +146,7 @@ python3 scripts/check_version.py
 ```bash
 bash runtime/build-runtime.sh arm64-v8a x86_64   # Linux / WSL
 bash runtime/install-assets.sh
+bash runtime/make-pack.sh
 ./gradlew :app:assembleArm64Debug :app:assembleX64Debug
 ```
 
@@ -178,7 +182,9 @@ bash runtime/install-assets.sh
 - 下载不支持断点续传；Blob/Data URL 准备阶段无通知进度/取消。
 - 手机端布局依赖官方 Web UI 自适应；壳层处理键盘/旋转/主题同步/安全区。
 - 联系人必须关键词；短信/通话/日历限制天数条数；定位仅前台单次；通知/相册/共享文件等只读与范围限制见上表。
-- 运行时约 1.3 GB，首次启动需要约 2 GB 可用空间，APK 约 190 MB。
+- 运行时约 1.2–1.3 GB，首次启动需要约 2 GB 可用空间；0.10.0 release APK 约 172 MB（arm64）/ 182 MB（x86_64），相比 0.9.4 约减小 14 MB（Node 头文件、文档与 source map 裁剪）。
+- 运行时更新包只替换 rootfs；PRoot 原生库仍随 APK；导入版本在“重建运行时”前覆盖内置版本。只接受 schema 1、匹配 ABI 且 SHA-256/大小校验通过的包。
+- 用户数据恢复只接受格式 1 的 ZIP，仅恢复 dsh/ 与 workspace/；绝对或越界符号链接被拒绝。
 - V2 操控已在用户 arm64 真机（vivo OriginOS 7）验证正常；用户反馈无障碍“启用马上变未启用、退出后实际又启用”。0.8.2 加入全/短格式兼容，并改为同时参考 `AccessibilityManager` 已启用列表与实际连接状态；用户在 0.8.2 后确认“现在可以了”，但**当时归因于“短格式误判”证据不足**：后续对照 vivo 的 DSH Go 问题（#1451 Android 16、#1329 Android 15），系统保存的是完整格式；真正修复原因更可能是旧的“只读设置列表”逻辑误报（或系统时序），仍需用户提供无障碍诊断原文确认。短格式兼容保留为防御性处理。
 - 沙盒隔离：0.9.0 实现 Landlock 探测 + 自定义 PRoot runner；在 WSL（内核 6.18，Landlock 可用）用真实 rootfs + PRoot + 显式 loader 授权验证：workspace-write 下工作区写入成功，工作区外与 `/root/.dsh` 写入被拒，`/proc`、`/dev/urandom` 可读，Node crypto 可运行；read-only 下工作区与 `/tmp` 写入被拒、工作区可读；未授权 loader 时复现 `exec failed: Permission denied`，加入后通过。Android 15 模拟器只验证了探测失败（SIGSYS exit 159）→ 自动回退 `danger-full-access`，App 未崩溃；**2026-12-29 用户 vivo 真机 dsh.log 显示 `sandbox: landlock=available (landlock: fully enforced); permissionMode=workspace-write`，沙盒探测与默认启动模式已在真机生效**；实际 bash 写入隔离与文件工具测试待补证。
 - 无障碍自动恢复：0.9.1 在 Android 15 x86_64 模拟器实测——先 `pm grant WRITE_SECURE_SETTINGS` 并在设置页开启自动恢复；`am force-stop` 后系统把 `enabled_accessibility_services` 清成 null、`accessibility_enabled=0`；重新打开 DSH Lite 后 keeper 写回 `com.dshlite.preview/com.dshlite.preview.DshAccessibilityService`、置 `accessibility_enabled=1`，`dumpsys accessibility` 显示服务已绑定，`accessibility.log` 有 `keeper: re-added ...`。撤销权限后设置页显示“已开启但缺少系统设置权限”，授权弹窗显示 ADB 命令和 Shizuku 未运行提示，App 不崩溃。**Shizuku 一键授予的真机流程未实测**（编译打包通过；需设备已启动 Shizuku）。对照 DSH Go 源码：其 `A11yKeeper` 同样依赖 `WRITE_SECURE_SETTINGS`（Shizuku / 自连 ADB / root 授予）且仅在其手机操控总开关开启时自动写回/重绑；0.9.1 因手机操控总开关按设计不持久化，改用独立默认关闭的持久偏好作为同意开关。
@@ -186,19 +192,20 @@ bash runtime/install-assets.sh
 - 0.9.2 验证：`assembleArm64Release` / `assembleX64Release` 成功，APK versionCode 17 / versionName 0.9.2，`aapt2 dump badging` 无 `application-debuggable`（release 不可调试），签名证书 SHA-256 与之前相同（`15756aaf...9194fae`），可覆盖安装旧版保留数据。Android 15 x86_64 模拟器安装 release x64 后正常启动引擎与前台服务；`dumpsys accessibility` 显示绑定服务 `capabilities=161`、`notificationTimeout=0`、事件类型含 `TYPE_VIEW_TEXT_CHANGED|TYPE_WINDOW_STATE_CHANGED|TYPE_WINDOW_CONTENT_CHANGED|TYPE_VIEW_SCROLLED|TYPE_VIEW_TEXT_SELECTION_CHANGED|TYPE_WINDOWS_CHANGED`；诊断显示“构建类型：release（不可调试）”，`受限设置状态` 在模拟器上为 `未知（mode=null）`（未崩溃）。真机手动授权效果待用户测试。
 - 0.9.3 验证：用户真机确认 0.9.2 的 release 构建 + DSH Go 对齐配置仍未解决手动开启问题（“覆盖安装后首次打开已授权可用，杀一次进程后再也打不开”），因此 release/debug 与无障碍配置差异不是原因。0.9.3 仅修复诊断入口并补充日志快照，不宣称修复手动开启；后续按受限设置/Android 17 系统策略方向排查。
 - 0.9.3 用户 vivo V2546A / Android 17 真机日志（最新）：覆盖安装后首次打开 `service connected pid=51607 sysEnabled=1 amEnabled=true enabledList=完整服务名 managerServices=短格式`；杀进程后重新打开，`pid=50523`、`pid=53620` 先后连接，随后在 0.5–4.5 秒内 `service unbound`（此时 `enabledList=` 已被系统清空）→ `service destroyed`（`sysEnabled=0`）；故障诊断显示 `accessibility_enabled=0`、列表为空、AM disabled、App 综合判断=false（isEnabled 修复生效）。结论：系统主动清除无障碍列表并禁用，不是 App 判断、短格式、构建类型或服务配置导致。`packageSource=4(下载文件/侧载)`；受限设置 AppOp 因无 `MANAGE_APPOPS/GET_APP_OPS_STATS` 无法由 App 直接读取，需用户手动确认应用信息⋮“允许受限设置”。下一步优先验证受限设置/vivo 安全策略，必要时取失败时 `dumpsys accessibility` 的 Bound/Enabled/Binding/Crashed。
+- **0.10.0 验证**：`check_version.py` 通过（0.10.0 / versionCode 20）；47 个 JVM 单测全部通过；`lintArm64Debug` **No issues found**；Android 15 x86_64 模拟器 `connectedX64DebugAndroidTest` 6 个仪器测试全部通过（策略、备份/恢复、运行时包导入与校验）。Android 15 x86_64 模拟器全新安装 release x64 后，裁剪后的 DSH 0.4.0-rc.2 运行时成功解压（约 36 秒）、引擎 ready（MCP tools/list 成功）、官方 Web UI 加载；`aapt2` 确认 arm64 release versionCode 20 / versionName 0.10.0、targetSdk 28、无 application-debuggable，签名不变。release APK：arm64 172.41 MB / x86_64 181.64 MB（0.9.4 为 186.88 / 195.37 MB）。
 - 不包含 Shizuku / ADB。
 
 ## 9. 待办 / 路线图
 
 - **真机验证**：0.8.2 已由用户在 vivo OriginOS 7 确认无障碍正常；如之后偶发被系统关闭，仍可收集“无障碍诊断”文本与 `accessibility.log` 判断是否为厂商后台策略。其他新功能（权限授权、userdata 迁移与重建、上传下载、保活/自动重启）按需回归。
-- **V2 安全深化**：更多敏感应用/关键词规则、每个应用的策略、审计导出、操作确认的更多选项；按真机反馈调整。
+- **V2 安全继续深化**：0.10.0 已加入额外允许/禁止应用、仅允许清单、四类确认开关和审计导出；后续按真机反馈补更多关键词规则和策略细项。
 - **Shizuku / ADB**（可选增强）：需用户明确授权并纳入统一审计/确认。
 - **沙盒真机验证**：用户 vivo 真机日志已确认 Landlock 可用且启动模式为 `workspace-write`；继续验证会话内 bash 写工作区成功、写到工作区外 / `/root/.dsh` 被拒，以及文件工具围栏和旧会话权限切换。
 - ~~**手动开启无障碍验证（vivo V2546A / Android 17）**~~（已完成，2026-12-30）：已确认 vivo 会在离开无障碍详情页/应用退到后台时清空侧载应用的无障碍设置，手动授权不可靠；现有自动恢复 + `WRITE_SECURE_SETTINGS` 已在手机与平板验证可用（引擎运行时自动写回）。用户明确不需要独立保活，不再按“改造为独立 keeper”推进；详见 2026-12-30 结论。
-- **运行时独立更新**：不随 App 升级也能更新 DSH；工作区导入导出。
+- **运行时独立更新**：0.10.0 已实现导入运行时包（rootfs）和用户数据备份/恢复；可继续做在线下载 / 增量更新（当前仅本地可信包导入）。
 - **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
-- **体积与启动优化**；更多只读信息字段（图片内容等，按需授权）。
-- **工程**：可继续补 Robolectric / 仪器测试；逐步减少 lint 警告（硬编码文本、旧 API 等）。
+- **体积与启动优化**：0.10.0 已移除 Node 头文件、文档与 source map，解压缓冲 256 KB；继续评估运行时与 WebView 启动优化。
+- **工程**：0.10.0 已清理 lint 到 0 warnings 并加入 6 个仪器测试；后续可继续补 Robolectric、更多覆盖与旧 API 清理。
 
 ## 10. 关键决策记录
 
@@ -208,6 +215,7 @@ bash runtime/install-assets.sh
 - 审批恢复为 ask，但完全访问语义与桌面一致（不弹审批）；沙盒按设备能力自动启用（Landlock），不可用时回退完全访问并明确告知；只限制文件写入，不夸大隔离范围。
 - 无障碍自动恢复采用显式、默认关闭的持久开关（不改“手机操控总开关不持久化”的设计），需一次性授予 `WRITE_SECURE_SETTINGS`；开启后会自动覆盖用户在系统设置里对无障碍的关闭操作，必须在 App 内关闭；强制停止后靠重新打开 App 恢复（与 DSH Go 相同）。
 - 2026-12-30：Android 17 / vivo 无障碍手动授权会被系统清空，正式采用现有“自动恢复无障碍” + `WRITE_SECURE_SETTINGS`（仅引擎运行时有效）作为规避方案；用户明确不需要独立常驻保活，不为此新增版本或 APK。
+- 2026-12-30（0.10.0）：运行时更新包只替换 rootfs，native 库仍随 APK；导入的运行时在用户点击“重建运行时”前保持有效。用户数据备份格式 1 只接受 dsh/ 与 workspace/，符号链接必须在恢复目录内。手机操控默认四类动作都要确认；内置敏感应用不可被白名单放行。
 - 从 0.9.2 起 GitHub Release APK 使用 release（不可调试）构建，与 DSH Go 的发布形态一致；签名密钥不变、targetSdk 仍为 28；CI 继续构建 debug APK 作为开发/检查产物。
 - 用户数据独立于运行时，重建运行时不触碰用户数据；首次升级自动迁移。
 - 手机操控默认关闭、总开关不持久化、每次动作原生确认、敏感界面拦截、不可自我操控、审计日志。

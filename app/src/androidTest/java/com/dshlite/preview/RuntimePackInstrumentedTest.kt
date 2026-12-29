@@ -1,0 +1,148 @@
+package com.dshlite.preview
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.tukaani.xz.LZMA2Options
+import org.tukaani.xz.XZOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(AndroidJUnit4::class)
+class RuntimePackInstrumentedTest {
+    private lateinit var base: Context
+    private lateinit var parent: File
+    private lateinit var fake: Context
+    private val abi = RuntimeInstaller.detectAbi()
+
+    @Before
+    fun setUp() {
+        base = ApplicationProvider.getApplicationContext()
+        parent = File(base.cacheDir, "runtime-pack-test-${UUID.randomUUID()}")
+        val files = File(parent, "files").apply { mkdirs() }
+        fake = object : ContextWrapper(base) {
+            override fun getFilesDir(): File = files
+        }
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { parent.deleteRecursively() }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+            (it.toInt() and 0xff).toString(16).padStart(2, '0')
+        }
+
+    private fun tarXz(): ByteArray {
+        val rootfs = ByteArrayOutputStream()
+        XZOutputStream(rootfs, LZMA2Options(0)).use { xz ->
+            TarArchiveOutputStream(xz).use { tar ->
+                for ((name, text) in listOf(
+                    "opt/node/bin/node" to "node",
+                    "opt/dsh/node_modules/@deepseek-ai/dsh/package.json" to "{}",
+                    "usr/local/bin/dsh" to "shim",
+                )) {
+                    val data = text.toByteArray()
+                    val entry = TarArchiveEntry(name).apply {
+                        mode = 0b110100100 // 0644
+                        size = data.size.toLong()
+                    }
+                    tar.putArchiveEntry(entry)
+                    tar.write(data)
+                    tar.closeArchiveEntry()
+                }
+            }
+        }
+        return rootfs.toByteArray()
+    }
+
+    private fun createPack(
+        label: String,
+        rootfs: ByteArray,
+        corruptHash: Boolean = false,
+    ): Pair<File, RuntimeSpec> {
+        val spec = RuntimeSpec(
+            schema = 1,
+            runtimeVersion = "test-$label",
+            abi = abi,
+            dshVersion = label,
+            nodeVersion = "24.22.3",
+            ubuntuVersion = "24.04.5",
+            prootVersion = "5.1.107.106",
+            rootfs = "rootfs-$abi.tar.xz",
+            rootfsSha256 = if (corruptHash) "0".repeat(64) else sha256(rootfs),
+            rootfsBytes = rootfs.size.toLong(),
+        )
+        val zipFile = File(parent, "pack-$label.zip")
+        ZipOutputStream(zipFile.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(spec.toJson().toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry(spec.rootfs))
+            zip.write(rootfs)
+            zip.closeEntry()
+        }
+        return zipFile to spec
+    }
+
+    @Test
+    fun parsesValidatesAndRoundTripsSpec() {
+        val rootfs = tarXz()
+        val (_, spec) = createPack("0.4.0-rc.2", rootfs)
+        val parsed = RuntimeSpec.parse(spec.toJson())
+        assertEquals(spec, parsed)
+        assertTrue(parsed.validate(abi) == null)
+        assertFalse(parsed.copy(abi = "mips").validate(abi) == null)
+    }
+
+    @Test
+    fun importsRuntimeAndKeepsItWhenAnotherPackFails() {
+        val rootfs = tarXz().let { xz ->
+            // Use a distinct rootfs for the second pack too, so only the
+            // manifest hash decides success/failure.
+            xz
+        }
+        val (goodZip, goodSpec) = createPack("good", rootfs)
+        val installed = RuntimeInstaller.importRuntimeZip(fake, goodZip, {})
+        assertEquals("good", installed.dshVersion)
+        assertEquals(goodSpec, RuntimeInstaller.currentSpec(fake))
+        assertTrue(RuntimeInstaller.isReady(fake))
+        assertTrue(RuntimeInstaller.isImportedRuntime(fake))
+        assertTrue(File(RuntimeInstaller.rootfsDir(fake), "opt/node/bin/node").isFile)
+
+        val (badZip, _) = createPack("bad", rootfs, corruptHash = true)
+        try {
+            RuntimeInstaller.importRuntimeZip(fake, badZip, {})
+            fail("corrupted pack should be rejected")
+        } catch (_: Exception) {
+            // expected
+        }
+        assertEquals("good", RuntimeInstaller.currentSpec(fake).dshVersion)
+        assertTrue(RuntimeInstaller.isReady(fake))
+        assertTrue(File(RuntimeInstaller.rootfsDir(fake), "usr/local/bin/dsh").isFile)
+
+        val pack = RuntimePack.open(goodZip, abi).use { opened ->
+            assertEquals("good", opened.spec.dshVersion)
+            assertTrue(opened.verifyRootfs())
+            opened.spec
+        }
+        assertEquals("good", pack.dshVersion)
+    }
+}

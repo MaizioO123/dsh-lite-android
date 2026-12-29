@@ -99,7 +99,7 @@ object ControlGuard {
         val notification = Notification.Builder(app, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("手机操控已启用")
-            .setContentText("每次点击/输入/截图都会弹窗确认，敏感界面会被拦截")
+            .setContentText("按确认策略弹窗确认；敏感界面与策略禁止的应用会被拦截")
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "紧急停止", stop)
@@ -210,9 +210,8 @@ object SensitiveScreens {
         if (root == null) return Risk(false, "")
         val pkg = root.packageName?.toString().orEmpty()
         if (pkg == context.packageName) return Risk(false, "")
-        if (SensitiveRules.isBlockedPackage(pkg)) {
-            return Risk(true, "应用 $pkg 属于受保护的敏感应用")
-        }
+        val policy = ControlPolicy.evaluate(context, pkg)
+        if (policy.blocked) return Risk(true, policy.reason)
         val texts = StringBuilder()
         var password = false
         var visited = 0

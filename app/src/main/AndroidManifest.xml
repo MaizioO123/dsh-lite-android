@@ -62,6 +62,12 @@
             android:label="@string/settings_title"
             android:launchMode="singleTop" />
 
+        <activity
+            android:name=".ControlPolicyActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:label="@string/control_policy_title" />
+
         <service
             android:name=".DshService"
             android:exported="false"

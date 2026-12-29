@@ -4,10 +4,10 @@ import android.content.Context
 import android.os.Build
 import android.system.Os
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.json.JSONObject
 import org.tukaani.xz.XZInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.text.SimpleDateFormat
@@ -17,8 +17,18 @@ import java.util.Locale
 /**
  * Extracts the bundled Ubuntu/Node/DSH rootfs into app-private storage.
  * The archive contains only directories, regular files and symlinks.
+ *
+ * The active runtime may also be replaced by a user-supplied zip pack without
+ * reinstalling the APK. Only the rootfs is replaced by such packs; native PRoot
+ * libraries remain part of the APK. `files/runtime/active-manifest.json`
+ * records an imported runtime so it survives app restarts and APK updates
+ * until the user explicitly rebuilds from the bundled runtime.
  */
 object RuntimeInstaller {
+    private const val ACTIVE_MANIFEST = "active-manifest.json"
+    private const val BACKUP_DIR = "rootfs.old"
+    private val lock = Any()
+
     private fun log(context: Context, message: String) {
         runCatching {
             val dir = File(context.filesDir, "logs").apply { mkdirs() }
@@ -35,109 +45,214 @@ object RuntimeInstaller {
     }
 
     fun rootfsDir(context: Context): File = File(context.filesDir, "runtime/rootfs")
+    private fun runtimeDir(context: Context): File = File(context.filesDir, "runtime")
+    private fun activeManifestFile(context: Context): File = File(runtimeDir(context), ACTIVE_MANIFEST)
 
-    private fun manifestSha(context: Context): String {
+    fun bundledSpec(context: Context): RuntimeSpec {
         val text = context.assets.open("runtime/manifest.json").bufferedReader().use { it.readText() }
-        return JSONObject(text).getString("rootfsSha256")
+        val spec = RuntimeSpec.parse(text)
+        spec.validate(detectAbi())?.let { throw IllegalStateException(it) }
+        return spec
     }
 
-    fun isReady(context: Context): Boolean {
+    /** Valid imported manifest, or null when absent/invalid/for another ABI. */
+    fun activeSpec(context: Context): RuntimeSpec? {
         return try {
-            val rootfs = rootfsDir(context)
-            val marker = File(rootfs, ".complete")
-            rootfs.isDirectory && marker.isFile && marker.readText().trim() == manifestSha(context)
+            val file = activeManifestFile(context)
+            if (!file.isFile) return null
+            val spec = RuntimeSpec.parse(file.readText())
+            if (spec.validate(detectAbi()) != null) null else spec
         } catch (_: Exception) {
-            false
+            null
         }
     }
 
+    /** The runtime whose rootfs is actually installed and ready, if any. */
+    fun installedSpec(context: Context): RuntimeSpec? {
+        val rootfs = rootfsDir(context)
+        if (!rootfs.isDirectory) return null
+        val marker = File(rootfs, ".complete")
+        if (!marker.isFile) return null
+        val sha = runCatching { marker.readText().trim() }.getOrNull() ?: return null
+        activeSpec(context)?.takeIf { it.rootfsSha256 == sha }?.let { return it }
+        val bundled = runCatching { bundledSpec(context) }.getOrNull() ?: return null
+        return bundled.takeIf { it.rootfsSha256 == sha }
+    }
+
+    fun isReady(context: Context): Boolean = installedSpec(context) != null
+
+    /** Metadata shown in the UI: installed runtime, else the bundled manifest. */
+    fun currentSpec(context: Context): RuntimeSpec =
+        installedSpec(context) ?: bundledSpec(context)
+
+    fun isImportedRuntime(context: Context): Boolean {
+        val active = activeSpec(context) ?: return false
+        val installed = installedSpec(context) ?: return false
+        val bundled = runCatching { bundledSpec(context) }.getOrNull() ?: return false
+        return active.rootfsSha256 == installed.rootfsSha256 &&
+            active.rootfsSha256 != bundled.rootfsSha256
+    }
+
+    /**
+     * Install/re-extract the APK-bundled runtime. A ready runtime is skipped
+     * unless [force] is true. If an imported runtime is ready it is also left
+     * untouched; "rebuild" (force) deliberately returns to the bundled one.
+     */
     fun extractIfNeeded(context: Context, onEntries: (Int) -> Unit, force: Boolean = false) {
-        val abi = detectAbi()
-        val sha = manifestSha(context)
-        log(context, "extract start abi=$abi sha=${sha.take(12)}")
-        val runtimeDir = File(context.filesDir, "runtime")
-        runtimeDir.mkdirs()
+        synchronized(lock) {
+            recoverInterruptedSwitch(context)
+            if (!force && isReady(context)) {
+                cleanupOldBackup(context)
+                log(context, "runtime already ready; skipping extraction")
+                return
+            }
+            val spec = bundledSpec(context)
+            log(context, "extract start abi=${detectAbi()} sha=${spec.rootfsSha256.take(12)} bundle")
+            val tmp = extractToStaging(
+                context, spec,
+                openInput = { context.assets.open("runtime/${spec.rootfs}") },
+                onEntries = onEntries,
+                source = "asset",
+            )
+            try {
+                commitBundled(context, tmp, spec)
+                // Stale imported manifests must not shadow the bundled runtime.
+                runCatching { activeManifestFile(context).delete() }
+                log(context, "finalized bundled ${spec.runtimeVersion}")
+            } catch (e: Throwable) {
+                runCatching { tmp.deleteRecursively() }
+                throw e
+            }
+        }
+    }
+
+    /**
+     * Validate and install a runtime update pack. The caller must stop the
+     * DSH engine first. On failure the old rootfs and active manifest are
+     * restored; on success the old rootfs is removed. User data is untouched.
+     */
+    fun importRuntimeZip(context: Context, zipFile: File, onEntries: (Int) -> Unit): RuntimeSpec {
+        synchronized(lock) {
+            log(context, "import pack ${zipFile.name}")
+            RuntimePack.open(zipFile, detectAbi()).use { pack ->
+                if (!pack.verifyRootfs()) {
+                    throw IllegalStateException("运行时包校验失败：rootfs 的 SHA-256 或大小不匹配")
+                }
+                val spec = pack.spec
+                recoverInterruptedSwitch(context)
+                val tmp = extractToStaging(
+                    context, spec,
+                    openInput = { pack.openRootfs() },
+                    onEntries = onEntries,
+                    source = "pack",
+                )
+                installImported(context, tmp, spec)
+                log(context, "imported ${spec.runtimeVersion} dsh=${spec.dshVersion} sha=${spec.rootfsSha256.take(12)}")
+                return spec
+            }
+        }
+    }
+
+    private fun recoverInterruptedSwitch(context: Context) {
         val target = rootfsDir(context)
-        val backup = File(runtimeDir, "rootfs.old")
-        // Recover a switch that was interrupted between the two renames.
+        val backup = File(runtimeDir(context), BACKUP_DIR)
         if (!target.isDirectory && backup.isDirectory) {
             runCatching { backup.renameTo(target) }
         }
-        val oldMarker = File(target, ".complete")
-        val ready = target.isDirectory && oldMarker.isFile && oldMarker.readText().trim() == sha
-        if (ready) {
-            if (backup.exists()) runCatching { backup.deleteRecursively() }
-            if (!force) return
-        }
+    }
 
-        val tmp = File(runtimeDir, "rootfs.tmp")
+    private fun cleanupOldBackup(context: Context) {
+        val backup = File(runtimeDir(context), BACKUP_DIR)
+        if (backup.exists()) runCatching { backup.deleteRecursively() }
+    }
+
+    private fun extractToStaging(
+        context: Context,
+        spec: RuntimeSpec,
+        openInput: () -> InputStream,
+        onEntries: (Int) -> Unit,
+        source: String,
+    ): File {
+        val runtime = runtimeDir(context)
+        runtime.mkdirs()
+        val tmp = File(runtime, "rootfs.tmp")
         if (tmp.exists()) tmp.deleteRecursively()
         tmp.mkdirs()
-        val basePath = tmp.canonicalFile.toPath()
-        var count = 0
-        log(context, "opening asset runtime/rootfs-$abi.tar.xz")
-        context.assets.open("runtime/rootfs-$abi.tar.xz").use { raw ->
-            log(context, "asset opened")
-            XZInputStream(raw).use { xz ->
-                log(context, "xz stream created")
-                TarArchiveInputStream(xz).use { tar ->
-                    log(context, "tar stream created")
-                    var entry = tar.nextEntry
-                    val buffer = ByteArray(128 * 1024)
-                    while (entry != null) {
-                        if (count == 0) log(context, "first entry: ${entry.name} dir=${entry.isDirectory} sym=${entry.isSymbolicLink}")
-                        var name = entry.name.replace('\\', '/')
-                        while (name.startsWith("./")) name = name.substring(2)
-                        name = name.trimStart('/')
-                        if (name.isNotEmpty() && name != ".") {
-                            val out = File(tmp, name)
-                            val outPath = out.toPath().toAbsolutePath().normalize()
-                            if (!outPath.startsWith(basePath)) {
-                                throw IllegalStateException("运行时包含不安全的路径: ${entry.name}")
-                            }
-                            if (entry.isDirectory) {
-                                out.mkdirs()
-                                runCatching { Os.chmod(out.absolutePath, entry.mode and 0x1FF) }
-                            } else if (entry.isSymbolicLink) {
-                                out.parentFile?.mkdirs()
-                                if (out.exists() || Files.isSymbolicLink(out.toPath())) out.delete()
-                                Files.createSymbolicLink(out.toPath(), Paths.get(entry.linkName))
-                            } else if (entry.isLink) {
-                                val linkTarget = File(tmp, entry.linkName.trimStart('.', '/'))
-                                if (linkTarget.isFile && !out.exists()) {
-                                    out.parentFile?.mkdirs()
-                                    runCatching { Files.createLink(out.toPath(), linkTarget.toPath()) }
-                                        .onFailure { linkTarget.copyTo(out, overwrite = true) }
+        try {
+            val basePath = tmp.canonicalFile.toPath()
+            var count = 0
+            log(context, "opening $source ${spec.rootfs}")
+            openInput().use { raw ->
+                XZInputStream(raw).use { xz ->
+                    TarArchiveInputStream(xz).use { tar ->
+                        var entry = tar.nextEntry
+                        val buffer = ByteArray(256 * 1024)
+                        while (entry != null) {
+                            var name = entry.name.replace('\\', '/')
+                            while (name.startsWith("./")) name = name.substring(2)
+                            name = name.trimStart('/')
+                            if (name.isNotEmpty() && name != ".") {
+                                val out = File(tmp, name)
+                                val outPath = out.toPath().toAbsolutePath().normalize()
+                                if (!outPath.startsWith(basePath)) {
+                                    throw IllegalStateException("运行时包含不安全的路径: ${entry.name}")
                                 }
-                            } else if (entry.isFile) {
-                                out.parentFile?.mkdirs()
-                                if (out.exists()) out.delete()
-                                FileOutputStream(out).use { fos ->
-                                    var n = tar.read(buffer)
-                                    while (n > 0) {
-                                        fos.write(buffer, 0, n)
-                                        n = tar.read(buffer)
+                                when {
+                                    entry.isDirectory -> {
+                                        out.mkdirs()
+                                        runCatching { Os.chmod(out.absolutePath, entry.mode and 0x1FF) }
+                                    }
+                                    entry.isSymbolicLink -> {
+                                        out.parentFile?.mkdirs()
+                                        if (out.exists() || Files.isSymbolicLink(out.toPath())) out.delete()
+                                        Files.createSymbolicLink(out.toPath(), Paths.get(entry.linkName))
+                                    }
+                                    entry.isLink -> {
+                                        val linkTarget = File(tmp, entry.linkName.trimStart('.', '/'))
+                                        if (linkTarget.isFile && !out.exists()) {
+                                            out.parentFile?.mkdirs()
+                                            runCatching { Files.createLink(out.toPath(), linkTarget.toPath()) }
+                                                .onFailure { linkTarget.copyTo(out, overwrite = true) }
+                                        }
+                                    }
+                                    entry.isFile -> {
+                                        out.parentFile?.mkdirs()
+                                        if (out.exists()) out.delete()
+                                        FileOutputStream(out).use { fos ->
+                                            var n = tar.read(buffer)
+                                            while (n > 0) {
+                                                fos.write(buffer, 0, n)
+                                                n = tar.read(buffer)
+                                            }
+                                        }
+                                        runCatching { Os.chmod(out.absolutePath, entry.mode and 0x1FF) }
                                     }
                                 }
-                                runCatching { Os.chmod(out.absolutePath, entry.mode and 0x1FF) }
+                                count++
+                                if (count % 200 == 0) {
+                                    log(context, "entries=$count last=$name")
+                                    onEntries(count)
+                                }
                             }
-                            count++
-                            if (count % 200 == 0) {
-                                log(context, "entries=$count last=$name")
-                                onEntries(count)
-                            }
+                            entry = tar.nextEntry
                         }
-                        entry = tar.nextEntry
                     }
                 }
             }
+            File(tmp, ".complete").writeText(spec.rootfsSha256)
+            log(context, "extracted entries=$count, finalizing")
+            onEntries(count)
+            return tmp
+        } catch (e: Throwable) {
+            runCatching { tmp.deleteRecursively() }
+            throw e
         }
-        File(tmp, ".complete").writeText(sha)
-        log(context, "extracted entries=$count, finalizing")
-        onEntries(count)
-        // Atomic-ish switch: keep the old runtime until the new one is fully
-        // extracted, then swap by rename. A crash between renames is recovered
-        // at the start of the next extraction attempt.
+    }
+
+    private fun commitBundled(context: Context, tmp: File, spec: RuntimeSpec) {
+        val runtime = runtimeDir(context)
+        val target = rootfsDir(context)
+        val backup = File(runtime, BACKUP_DIR)
         if (backup.exists()) backup.deleteRecursively()
         if (target.exists()) {
             if (!target.renameTo(backup)) {
@@ -149,6 +264,54 @@ object RuntimeInstaller {
             throw IllegalStateException("无法完成运行时目录切换，已恢复旧运行时")
         }
         runCatching { backup.deleteRecursively() }
-        log(context, "finalized")
+        log(context, "switched to bundled ${spec.runtimeVersion}")
+    }
+
+    private fun installImported(context: Context, tmp: File, spec: RuntimeSpec) {
+        val runtime = runtimeDir(context)
+        val target = rootfsDir(context)
+        val backup = File(runtime, BACKUP_DIR)
+        val active = activeManifestFile(context)
+        val oldManifest = runCatching { if (active.isFile) active.readText() else null }.getOrNull()
+        if (backup.exists()) backup.deleteRecursively()
+        var oldMoved = false
+        try {
+            if (target.exists()) {
+                if (!target.renameTo(backup)) {
+                    throw IllegalStateException("无法备份旧运行时，未切换")
+                }
+                oldMoved = true
+            }
+            if (!tmp.renameTo(target)) {
+                if (oldMoved && backup.exists()) backup.renameTo(target)
+                throw IllegalStateException("无法完成运行时目录切换，已恢复旧运行时")
+            }
+            writeActiveManifest(context, spec)
+            runCatching { backup.deleteRecursively() }
+            log(context, "switched to imported ${spec.runtimeVersion}")
+        } catch (e: Throwable) {
+            runCatching {
+                if (tmp.exists()) tmp.deleteRecursively()
+                if (oldMoved && backup.exists()) {
+                    if (target.exists()) target.deleteRecursively()
+                    backup.renameTo(target)
+                } else if (!oldMoved && target.exists()) {
+                    target.deleteRecursively()
+                }
+                if (oldManifest != null) active.writeText(oldManifest) else active.delete()
+            }
+            throw e
+        }
+    }
+
+    private fun writeActiveManifest(context: Context, spec: RuntimeSpec) {
+        val file = activeManifestFile(context)
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(spec.toJson())
+        if (!tmp.renameTo(file)) {
+            runCatching { tmp.delete() }
+            throw IllegalStateException("无法保存运行时清单 active-manifest.json")
+        }
     }
 }

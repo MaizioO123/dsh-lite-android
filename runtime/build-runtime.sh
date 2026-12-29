@@ -8,7 +8,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${RUNTIME_OUT:-$ROOT/runtime-out}"
 CACHE="$BUILD_ROOT/cache"
 WORK="$BUILD_ROOT/work"
-DSH_VERSION="${DSH_VERSION:-0.4.0-rc.1}"
+DSH_VERSION="${DSH_VERSION:-0.4.0-rc.2}"
 NODE_VERSION="${NODE_VERSION:-24.22.3}"
 UBUNTU_VERSION="${UBUNTU_VERSION:-24.04.5}"
 PROOT_VERSION="5.1.107.106"
@@ -160,11 +160,20 @@ build_abi() {
   log "extract node ($node_arch)"
   mkdir -p "$rootfs/opt/node"
   tar -xJf "$node" -C "$rootfs/opt/node" --strip-components=1
+  # Runtime only: Node's C/C++ headers (67 MB unpacked) are not needed to run
+  # DSH. Keep the binary, npm, licenses and shared files; drop the headers to
+  # reduce APK size and first-launch extraction work.
+  rm -rf "$rootfs/opt/node/include" "$rootfs/opt/node/share" \
+         "$rootfs/opt/node/README.md" "$rootfs/opt/node/CHANGELOG.md"
   mkdir -p "$rootfs/usr/local/bin" "$rootfs/opt/dsh" "$rootfs/etc/dsh-lite" \
            "$rootfs/root/.dsh" "$rootfs/root/.l2s" "$rootfs/root/workspace" \
            "$rootfs/var/lib/dsh-lite/shm" "$rootfs/var/lib/dsh-lite/empty" \
            "$rootfs/opt/dsh-lite/direct" "$rootfs/tmp"
   cp -a "$prefix/." "$rootfs/opt/dsh/"
+  # Source maps are debugging artifacts only; the DSH web UI and CLI do not
+  # need them at runtime. Dropping them saves over 100 MB unpacked (~10 MB
+  # compressed) and reduces first-launch extraction work.
+  find "$rootfs/opt/dsh" -type f -name '*.map' -delete
   ln -sfn /opt/node/bin/node "$rootfs/usr/local/bin/node"
   ln -sfn /opt/node/bin/npm "$rootfs/usr/local/bin/npm"
   ln -sfn /opt/node/bin/npx "$rootfs/usr/local/bin/npx"

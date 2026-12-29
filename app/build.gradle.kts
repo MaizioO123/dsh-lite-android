@@ -14,8 +14,9 @@ android {
         minSdk = 26
         // Same as Termux / DSH Go: keep executing bundled binaries from app-private files allowed.
         targetSdk = 28
-        versionCode = 19
-        versionName = "0.9.4"
+        versionCode = 20
+        versionName = "0.10.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     flavorDimensions += "abi"
@@ -94,6 +95,10 @@ android {
         abortOnError = true
         // targetSdk 28 is intentional: PRoot needs legacy exec from app-private files.
         disable += "ExpiredTargetSdkVersion"
+        // Versions are deliberately pinned to the locally available SDK/AGP
+        // toolchain; dependency-update notices are not correctness warnings.
+        disable += "GradleDependency"
+        disable += "AndroidGradlePluginVersion"
     }
 }
 
@@ -103,4 +108,8 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:rules:1.6.1")
 }

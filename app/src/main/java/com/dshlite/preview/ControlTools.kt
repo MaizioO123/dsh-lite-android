@@ -86,6 +86,10 @@ object ControlTools {
             ControlAudit.log(context, tool, summary, "频率限制")
             throw ToolFailureException("手机操控操作过于频繁（10 秒内最多 12 次），请稍后再试。")
         }
+        if (!ControlPolicy.requiresConfirmation(context, tool)) {
+            ControlAudit.log(context, tool, summary, "策略：此类别无需逐次确认")
+            return
+        }
         ControlAudit.log(context, tool, summary, "请求确认")
         val ok = ControlConfirmations.request(context, "确认手机操控", message, 60_000)
         if (!ok) {
@@ -181,6 +185,11 @@ object ControlTools {
         val root = svc.rootInActiveWindow
         val pkg = root?.packageName?.toString().orEmpty()
         val who = "${appLabel(context, pkg)} ($pkg)"
+        val policy = ControlPolicy.evaluate(context, pkg)
+        if (policy.blocked) {
+            ControlAudit.log(context, "current_app", "app=$pkg", "已拦截：${policy.reason}")
+            throw ToolFailureException("当前应用已被手机操控策略拦截：${policy.reason}")
+        }
         ControlAudit.log(context, "current_app", "app=$pkg", "成功")
         return "当前应用：$who"
     }
@@ -398,6 +407,15 @@ object ControlTools {
         if (intent == null) {
             ControlAudit.log(context, "open_app", pkg, "失败：没有启动入口")
             throw ToolFailureException("应用 $label ($pkg) 没有可启动的界面。")
+        }
+        if (pkg == context.packageName) {
+            ControlAudit.log(context, "open_app", "app=$pkg", "拦截：不允许打开 DSH Lite 自身")
+            throw ToolFailureException("不允许通过手机操控打开 DSH Lite 自身界面。")
+        }
+        val policy = ControlPolicy.evaluate(context, pkg)
+        if (policy.blocked) {
+            ControlAudit.log(context, "open_app", "app=$pkg", "已拦截：${policy.reason}")
+            throw ToolFailureException("应用已被手机操控策略拦截：${policy.reason}")
         }
         val summary = "打开 $label ($pkg)"
         requireUserAllow(context, "open_app", summary, "操作：打开应用 $label（$pkg）")

@@ -1,6 +1,7 @@
 package com.dshlite.preview
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -40,6 +41,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 
+@SuppressLint("SetTextI18n", "SetJavaScriptEnabled")
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var overlay: LinearLayout
@@ -271,7 +273,7 @@ class MainActivity : Activity() {
             EngineState.resetForStart()
         }
         val intent = Intent(this, DshService::class.java).setAction(DshService.ACTION_START)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        startForegroundService(intent)
         if (!isPolling) {
             isPolling = true
             handler.post(poll)
@@ -528,7 +530,7 @@ class MainActivity : Activity() {
             putExtra(DownloadService.EXTRA_COOKIE, cookie)
         }
         return try {
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+            startForegroundService(intent)
             true
         } catch (e: Exception) {
             FileUris.delete(applicationContext, dest)

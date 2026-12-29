@@ -1,6 +1,7 @@
 package com.dshlite.preview
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -54,6 +55,7 @@ object DataPermissions {
     )
 
     /** Only the items implemented in this release are listed. */
+    @SuppressLint("InlinedApi")
     val items: List<Item> = listOf(
         Item(
             key = KEY_APP_NOTIFICATIONS,

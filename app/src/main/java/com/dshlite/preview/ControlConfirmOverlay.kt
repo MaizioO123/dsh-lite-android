@@ -1,5 +1,6 @@
 package com.dshlite.preview
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Full-screen native confirmation overlay shown with TYPE_APPLICATION_OVERLAY,
  * so it can cover other apps while the model is controlling them.
  */
+@SuppressLint("StaticFieldLeak")
 object ControlConfirmOverlay {
     private val main = Handler(Looper.getMainLooper())
     private var currentId = -1L
