@@ -15,6 +15,40 @@
     return Array.prototype.slice.call(document.querySelectorAll(selector)).filter(isVisible);
   }
 
+  function rememberedSessionId() {
+    var id = window.__dshLiteLastSessionId || '';
+    if (!id) {
+      try {
+        id = localStorage.getItem('dshLiteLastSessionId') || sessionStorage.getItem('dshLiteLastSessionId') || '';
+      } catch (e) { /* storage may be unavailable */ }
+    }
+    return id;
+  }
+
+  function sessionRow(id) {
+    if (id) {
+      var rows = document.querySelectorAll('[data-row-key^="session:"]');
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].getAttribute('data-row-key') === 'session:' + id) return rows[i];
+      }
+    }
+    return document.querySelector('[data-row-key^="session:"][aria-selected="true"]');
+  }
+
+  function sessionRowCount() {
+    return document.querySelectorAll('[data-row-key^="session:"]').length;
+  }
+
+  function clickNewSessionOnlyIfNoSessions() {
+    if (sessionRowCount() > 0) return false;
+    var newSession = document.querySelector('button[class*="_newSession"]');
+    if (newSession) {
+      newSession.click();
+      return true;
+    }
+    return false;
+  }
+
   // 1. Foreground dialogs, popups and menus close on Escape in DSH.
   if (visibleAll('[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]').length > 0) {
     var target = document.activeElement && document.activeElement !== document.body ? document.activeElement : document;
@@ -67,24 +101,28 @@
       }
     }
 
-    // Root of a global panel: return to the current conversation.
-    // Clicking the selected session row runs DSH's own selectPanel(null) path.
-    var currentRow = document.querySelector('[data-row-key^="session:"][aria-selected="true"]');
-    if (currentRow) {
-      currentRow.click();
+    // Root of a global panel: return to the previous conversation.
+    // While a global panel is active DSH clears the sidebar's selected highlight,
+    // so use the session id that monitor.js remembered before the panel opened.
+    var row = sessionRow(rememberedSessionId());
+    if (row) {
+      row.click();
       return true;
     }
 
     if (!isDrawer && frame && frame.hasAttribute('data-sidebar-collapsed')) {
       // On wide screens the collapsed rail does not mount session rows:
-      // expand, click the row, then restore the rail.
+      // expand, click the remembered row, then restore the rail.
       var expand = document.querySelector('[data-sidebar-toggle]');
       if (expand) {
         expand.click();
         window.setTimeout(function () {
-          var row = document.querySelector('[data-row-key^="session:"][aria-selected="true"]');
-          if (!row) row = document.querySelector('button[class*="_newSession"]');
-          if (row) row.click();
+          var targetRow = sessionRow(rememberedSessionId());
+          if (targetRow) {
+            targetRow.click();
+          } else {
+            clickNewSessionOnlyIfNoSessions();
+          }
           window.setTimeout(function () {
             var f2 = document.querySelector('[data-sidebar-drawer], [data-sidebar-collapsed]');
             if (f2 && !f2.hasAttribute('data-sidebar-drawer') && !f2.hasAttribute('data-sidebar-collapsed')) {
@@ -97,14 +135,11 @@
       }
     }
 
-    // Phones keep the drawer content mounted while closed, so the hidden selected
-    // row above normally already handled this. With no session yet, New Session
-    // is the conversation view and is the correct previous layer.
-    var newSession = document.querySelector('button[class*="_newSession"]');
-    if (newSession) {
-      newSession.click();
-      return true;
-    }
+    // Phones keep the drawer content mounted while closed, so the remembered row
+    // above normally already handled this. Only a brand-new user with no sessions
+    // at all falls back to New Session; never create a session just because the
+    // selected highlight is hidden while a panel is open.
+    if (clickNewSessionOnlyIfNoSessions()) return true;
   }
 
   return false;

@@ -1,5 +1,17 @@
 # 更新日志
 
+## [0.1.3-preview] - 2026-12-29
+
+> 修复：从插件设置 / 全局面板返回时回到之前的对话，而不是新建会话。
+
+### 修复
+- 全局面板（Plugins / Automation tasks）激活时，DSH 会清除侧边会话列表的 `aria-selected` 高亮；旧逻辑找不到当前会话行，会走“无会话时点击 New Session”的兜底，导致新建会话。
+- 新增 `monitor.js`：页面加载后持续记录 `[data-conversation-session]` 的会话 ID（窗口变量 + localStorage），返回时按该 ID 点击对应会话行，恢复原对话；只有在确实没有任何会话时才回退到 New Session。
+- 宽屏侧栏折叠时先展开侧栏再点击记住的会话行，并恢复折叠状态。
+
+### 验证
+- 模拟器：注入会话 ID + 模拟会话行，验证全局面板返回时点击的是记住的会话行而不是 New Session；窗口内 `monitor.js` 已随 `onPageFinished` 注入。
+
 ## [0.1.2-preview] - 2026-12-29
 
 > 更新应用图标为紫发角色插画，按笨笨鱼 player 的图标规格生成。

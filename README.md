@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前是最早预览版 **v0.1.2-preview**，只适合自用尝鲜。
+> 非官方社区项目，与 DeepSeek 公司无关。当前是最早预览版 **v0.1.3-preview**，只适合自用尝鲜。
 
 ## 截图
 
@@ -45,7 +45,7 @@
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-Preview-0.1.2-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-Preview-0.1.3-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。

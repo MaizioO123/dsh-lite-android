@@ -41,6 +41,9 @@ class MainActivity : Activity() {
     private val backScript: String by lazy {
         assets.open("back.js").bufferedReader().use { it.readText() }
     }
+    private val monitorScript: String by lazy {
+        assets.open("monitor.js").bufferedReader().use { it.readText() }
+    }
 
     private val poll = object : Runnable {
         override fun run() {
@@ -79,6 +82,14 @@ class MainActivity : Activity() {
         webView.settings.setSupportMultipleWindows(false)
         webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                val host = runCatching { Uri.parse(url).host }.getOrNull()
+                if (host == "127.0.0.1" || host == "localhost") {
+                    view.evaluateJavascript(monitorScript, null)
+                }
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri: Uri = request.url
                 val host = uri.host
