@@ -101,6 +101,72 @@ object DeviceTools {
             },
 
             DeviceTool(
+                "contacts_search",
+                "按姓名或号码关键词搜索联系人（姓名、号码、号码类型；只读）。需要用户授权“通讯录”（READ_CONTACTS），未授权时报错。query 必填；为避免全量导出，不支持无关键词列出全部联系人。limit 默认 20、最大 100。",
+                schema(
+                    JSONObject()
+                        .put("query", prop("string", "姓名或号码关键词（必填）"))
+                        .put("limit", prop("integer", "最多返回条数，默认 20，最大 100")),
+                    required = listOf("query"),
+                ),
+            ) { args ->
+                DataPermissions.require(context, DataPermissions.KEY_CONTACTS)
+                ContactsReader.query(context, args)
+            },
+
+            DeviceTool(
+                "calendar_events",
+                "读取未来若干天的日历事件（标题、开始/结束时间、地点、描述、日历名称；只读，包含重复事件的实例）。需要用户授权“日历”（READ_CALENDAR），未授权时报错。days 默认 7、范围 1–365；limit 默认 20、最大 100。",
+                schema(
+                    JSONObject()
+                        .put("days", prop("integer", "查询未来多少天，默认 7，范围 1–365"))
+                        .put("limit", prop("integer", "最多返回条数，默认 20，最大 100")),
+                ),
+            ) { args ->
+                DataPermissions.require(context, DataPermissions.KEY_CALENDAR)
+                CalendarReader.query(context, args)
+            },
+
+            DeviceTool(
+                "location",
+                "获取设备当前位置（纬度、经度、精度、来源、时间；只读，单次定位，不做后台持续定位）。需要用户授权“位置”（精确或大致位置均可），未授权时报错；App 需要在前台。timeout_ms 默认 8000、范围 2000–12000；超时会回退到最近已知位置。",
+                schema(
+                    JSONObject()
+                        .put("timeout_ms", prop("integer", "等待单次定位的最长时间（毫秒），默认 8000，范围 2000–12000")),
+                ),
+            ) { args ->
+                DataPermissions.require(context, DataPermissions.KEY_LOCATION)
+                LocationReader.query(context, args)
+            },
+
+            DeviceTool(
+                "sms_search",
+                "按关键词或时间范围搜索短信（号码、正文、时间、类型；只读）。需要用户授权“短信”（READ_SMS），未授权时报错。短信可能包含验证码等敏感内容，调用前请确认用户确有此需求，并在回答中避免不必要地复述敏感信息。query 可选；days 默认 7、范围 1–365；limit 默认 20、最大 100。",
+                schema(
+                    JSONObject()
+                        .put("query", prop("string", "可选：按号码或正文关键词搜索"))
+                        .put("days", prop("integer", "最近多少天，默认 7，范围 1–365"))
+                        .put("limit", prop("integer", "最多返回条数，默认 20，最大 100")),
+                ),
+            ) { args ->
+                DataPermissions.require(context, DataPermissions.KEY_SMS)
+                SmsReader.query(context, args)
+            },
+
+            DeviceTool(
+                "call_log",
+                "读取最近的通话记录（号码、联系人、呼入/呼出/未接类型、时间、时长；只读）。需要用户授权“通话记录”（READ_CALL_LOG），未授权时报错。days 默认 7、范围 1–365；limit 默认 20、最大 100。",
+                schema(
+                    JSONObject()
+                        .put("days", prop("integer", "最近多少天，默认 7，范围 1–365"))
+                        .put("limit", prop("integer", "最多显示条数，默认 20，最大 100")),
+                ),
+            ) { args ->
+                DataPermissions.require(context, DataPermissions.KEY_CALL_LOG)
+                CallLogReader.query(context, args)
+            },
+
+            DeviceTool(
                 "system_info_permissions",
                 "查看各项数据权限当前的授权状态，以及对应工具能读取什么。用于判断为什么某个工具报未授权；不会修改任何权限。",
                 noArgs,

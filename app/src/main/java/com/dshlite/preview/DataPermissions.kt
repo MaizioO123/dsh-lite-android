@@ -99,6 +99,50 @@ object DataPermissions {
             explanation = "剪贴板无需单独授权；但 Android 10+ 只允许 App 在前台时读取，读取时系统可能弹出提示。\n\n读取到的数据会通过 DSH 发送给模型提供方。",
             kind = Kind.NONE,
         ),
+        Item(
+            key = KEY_CONTACTS,
+            label = "通讯录",
+            what = "按姓名或号码搜索联系人（姓名、号码、号码类型）",
+            explanation = "将读取联系人姓名与电话号码（只读）。工具要求按姓名或号码关键词搜索并限制返回条数，不会全量导出通讯录。\n\n读取到的数据会通过 DSH 发送给模型提供方。你可以随时在系统设置中撤销该权限。",
+            kind = Kind.RUNTIME,
+            permissions = listOf(Manifest.permission.READ_CONTACTS),
+        ),
+        Item(
+            key = KEY_CALENDAR,
+            label = "日历",
+            what = "读取未来若干天的日历事件（标题、时间、地点、描述）",
+            explanation = "将读取日历事件（标题、开始/结束时间、地点、描述、日历名称，只读），可限制查询天数与条数。\n\n读取到的数据会通过 DSH 发送给模型提供方。你可以随时在系统设置中撤销该权限。",
+            kind = Kind.RUNTIME,
+            permissions = listOf(Manifest.permission.READ_CALENDAR),
+        ),
+        Item(
+            key = KEY_LOCATION,
+            label = "位置",
+            what = "单次读取设备当前位置（纬度、经度、精度、时间）",
+            explanation = "将读取设备当前位置（只读；只做单次定位，不做后台持续定位）。你可以选择精确或大致位置；只授予大致位置时精度较低。\n\n读取到的数据会通过 DSH 发送给模型提供方。你可以随时在系统设置中撤销该权限。",
+            kind = Kind.RUNTIME,
+            permissions = listOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+            matchAny = true,
+        ),
+        Item(
+            key = KEY_SMS,
+            label = "短信",
+            what = "按关键词或时间范围搜索短信（号码、正文、时间、类型）",
+            explanation = "将读取短信内容（发件人/号码、正文、时间、类型，只读），可按关键词或时间范围搜索并限制条数。\n\n短信可能包含验证码、银行通知等高度敏感内容；读取到的数据会通过 DSH 发送给模型提供方。请只在确实需要时授权，可随时在系统设置中撤销。",
+            kind = Kind.RUNTIME,
+            permissions = listOf(Manifest.permission.READ_SMS),
+        ),
+        Item(
+            key = KEY_CALL_LOG,
+            label = "通话记录",
+            what = "读取最近的通话记录（号码、联系人、类型、时间、时长）",
+            explanation = "将读取通话记录（号码、联系人、呼入/呼出/未接类型、时间、时长，只读），可限制时间范围与条数。\n\n读取到的数据会通过 DSH 发送给模型提供方。你可以随时在系统设置中撤销该权限。",
+            kind = Kind.RUNTIME,
+            permissions = listOf(Manifest.permission.READ_CALL_LOG),
+        ),
     )
 
     fun item(key: String): Item? = items.firstOrNull { it.key == key }
