@@ -46,6 +46,7 @@ class SettingsActivity : Activity() {
     private lateinit var controlButton: Button
     private lateinit var scrollView: ScrollView
     private val permissionButtons = LinkedHashMap<String, Button>()
+    private var autoRestoreButton: Button? = null
     private var pendingRuntimePermission: String? = null
     private var rebuilding = false
     private var waitingForRestart = false
@@ -258,6 +259,17 @@ class SettingsActivity : Activity() {
             })
             permissionButtons[item.key] = button
         }
+        val restoreButton = Button(this).apply {
+            textSize = 13f
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnClickListener { onAutoRestoreClicked() }
+        }
+        column.addView(restoreButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
+        autoRestoreButton = restoreButton
 
         val controlTitle = TextView(this).apply {
             text = "手机操控"
@@ -356,6 +368,109 @@ class SettingsActivity : Activity() {
             if (button.text.toString() != newText) button.text = newText
         }
         approvalText?.text = approvalSummary()
+        autoRestoreButton?.text = autoRestoreLabel()
+    }
+
+    private fun autoRestoreLabel(): String {
+        val wanted = AccessibilityKeeper.wanted(this)
+        val granted = AccessibilityKeeper.granted(this)
+        return when {
+            !wanted && granted -> "自动恢复无障碍：已关闭（点击开启；额外权限已授予）"
+            !wanted -> "自动恢复无障碍：未开启（点击配置）"
+            !granted -> "自动恢复无障碍：已开启，但缺少系统设置权限（点击授权）"
+            else -> "自动恢复无障碍：已开启（点击管理）"
+        }
+    }
+
+    private fun onAutoRestoreClicked() {
+        val wanted = AccessibilityKeeper.wanted(this)
+        if (wanted) {
+            if (!AccessibilityKeeper.granted(this)) {
+                showAutoRestoreGrantDialog()
+                return
+            }
+            AlertDialog.Builder(this)
+                .setTitle("自动恢复无障碍：已开启")
+                .setMessage(
+                    "系统把 DSH Lite 的无障碍服务从设置里移除，或服务留在列表里超过 10 秒没有连接时，" +
+                        "DSH Lite 会自动写回并尝试重新绑定。\n\n" +
+                        "注意：开启后，你在系统设置里手动关闭“屏幕读取（无障碍）”也会被自动重新打开；" +
+                        "要停用请在这里关闭。强制停止 DSH Lite 后，需要重新打开 DSH Lite 才会恢复。\n\n" +
+                        "这与 DSH Go 的“自动恢复无障碍”原理相同，需要 WRITE_SECURE_SETTINGS 权限。"
+                )
+                .setPositiveButton("关闭自动恢复") { _, _ ->
+                    AccessibilityKeeper.setWanted(this, false)
+                    Toast.makeText(this, "已关闭自动恢复", Toast.LENGTH_SHORT).show()
+                    refreshState()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        if (!AccessibilityKeeper.granted(this)) {
+            showAutoRestoreGrantDialog()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("开启自动恢复无障碍")
+            .setMessage(
+                "系统移除 DSH Lite 的无障碍服务或服务长时间未连接时，会自动把它写回系统设置并重新绑定。\n\n" +
+                    "开启后，你在系统设置里手动关闭“屏幕读取（无障碍）”也会被自动重新打开；" +
+                    "要停用请回到这里关闭。强制停止 DSH Lite 后，需要重新打开 DSH Lite 才会恢复。\n\n" +
+                    "原理与 DSH Go 的“自动恢复无障碍”相同。"
+            )
+            .setPositiveButton("开启") { _, _ ->
+                AccessibilityKeeper.setWanted(this, true)
+                AccessibilityKeeper.checkInBackground(this)
+                Toast.makeText(this, "已开启自动恢复", Toast.LENGTH_SHORT).show()
+                refreshState()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showAutoRestoreGrantDialog() {
+        val command = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
+        val shizuku = if (ShizukuGrant.isRunning()) "运行中" else "未检测到运行中的 Shizuku"
+        AlertDialog.Builder(this)
+            .setTitle("自动恢复需要额外授权")
+            .setMessage(
+                "自动恢复需要使用 WRITE_SECURE_SETTINGS（修改系统设置）权限，普通弹窗无法授予，需要一次性授权：" +
+                    "\n\n通过 Shizuku（当前：$shizuku）：点“通过 Shizuku 授予”，按提示允许后会自动授予并开启。" +
+                    "\n\n或者连接电脑执行一次：\n$command" +
+                    "\n\n授予后回到本页，再点“自动恢复无障碍”即可开启。开启后，系统设置里关闭无障碍会被自动重新打开；" +
+                    "要停用请回本页关闭；被强制停止后需要重新打开 DSH Lite。"
+            )
+            .setPositiveButton("复制命令") { _, _ -> copyCommand(command) }
+            .setNeutralButton("通过 Shizuku 授予") { _, _ -> grantViaShizuku() }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun grantViaShizuku() {
+        if (!ShizukuGrant.isRunning()) {
+            Toast.makeText(this, "未检测到 Shizuku 服务；请先启动 Shizuku，或使用 ADB 命令", Toast.LENGTH_LONG).show()
+            return
+        }
+        ShizukuGrant.grant(this) { ok, message ->
+            if (isFinishing || isDestroyed) return@grant
+            if (ok) {
+                AccessibilityKeeper.setWanted(this, true)
+                AccessibilityKeeper.checkInBackground(this)
+            }
+            Toast.makeText(
+                this,
+                if (ok) "已通过 Shizuku 授予权限，并开启自动恢复" else message,
+                Toast.LENGTH_LONG,
+            ).show()
+            refreshState()
+        }
+    }
+
+    private fun copyCommand(command: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("ADB command", command))
+        Toast.makeText(this, "ADB 命令已复制", Toast.LENGTH_SHORT).show()
     }
 
     private fun approvalSummary(): String {
@@ -708,7 +823,12 @@ class SettingsActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("${item.label}：已连接")
-            .setMessage("无障碍服务已连接，可返回测试 current_app / ui_dump。\n\n如之后出现自动关闭，请检查自启动、后台高耗电与电池优化设置。")
+            .setMessage(
+                "无障碍服务已连接，可返回测试 current_app / ui_dump。\n\n" +
+                    "如之后出现自动关闭，请检查自启动、后台高耗电与电池优化设置。\n\n" +
+                    "也可在本页下方开启“自动恢复无障碍”（需要一次性授予 WRITE_SECURE_SETTINGS，可通过 Shizuku 或 ADB），" +
+                    "系统移除后会写回并在打开 App 时自动重绑。"
+            )
             .setPositiveButton("打开无障碍设置") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
             .setNeutralButton("自启动/后台设置") { _, _ -> OemSettings.openAutoStart(this) }
             .setNegativeButton("诊断") { _, _ -> showAccessibilityDiagnostics() }
@@ -944,6 +1064,7 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AccessibilityKeeper.checkInBackground(this)
         handler.removeCallbacks(refreshRunnable)
         handler.post(refreshRunnable)
     }

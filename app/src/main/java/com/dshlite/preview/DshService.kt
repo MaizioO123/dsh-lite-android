@@ -33,6 +33,8 @@ class DshService : Service() {
     @Volatile private var autoRestartUsed = false
     @Volatile private var engineGeneration = 0
     private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var keeperRunning = true
+    private var keeperThread: Thread? = null
     private val logLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -41,6 +43,21 @@ class DshService : Service() {
         super.onCreate()
         ControlGuard.ensureInitialized(this)
         createChannel()
+        keeperRunning = true
+        keeperThread = Thread {
+            while (keeperRunning) {
+                runCatching { AccessibilityKeeper.check(this) }
+                try {
+                    Thread.sleep(5_000)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "dsh-a11y-keeper-loop"
+            start()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -84,6 +101,9 @@ class DshService : Service() {
 
     override fun onDestroy() {
         stopping = true
+        keeperRunning = false
+        keeperThread?.interrupt()
+        keeperThread = null
         val p = process
         if (p != null && p.isAlive) {
             stopEngine()

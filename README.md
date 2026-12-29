@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.9.0**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.9.1**。
 
 开发记录（功能状态、权限与安全模型、设计决策、发版检查清单、待办）：[DEVELOPMENT.md](DEVELOPMENT.md)。
 
@@ -73,19 +73,20 @@
 - 下载不支持断点续传；Blob/Data URL 的“准备临时文件”阶段没有通知进度和取消，正式开始保存后才有。
 - 手机端布局主要依赖官方 DSH Web UI 的自适应，壳层已完成键盘 / 旋转 / 安全区 / 主题同步；如需进一步微调需按具体页面反馈。
 - 联系人必须提供关键词；短信/通话记录只按时间范围或关键词返回有限条数；定位只在 App 前台可用。
-- 手机操控已实现读屏 / 截图 / 手势 / 输入 / 系统按键 / 打开应用；不包含 Shizuku/ADB（后续可选增强）。
+- 手机操控已实现读屏 / 截图 / 手势 / 输入 / 系统按键 / 打开应用；手机操控本身不依赖 Shizuku/ADB。0.9.1 起 Shizuku/ADB 仅用于“自动恢复无障碍”的一次性授权（也可手动用 ADB 命令授予）。
 - 无障碍树读取对原生控件应用正常，但对 WebView 内部页面可能只暴露一个 WebView 节点（实测 DSH 官方 UI 与测试页读不到 DOM 文本），因此 ui_dump 可能看不到网页里的按钮文字。
 - 屏幕截图需要 Android 11+；带 `FLAG_SECURE` 的窗口会被系统拒绝或遮挡。
 - 敏感应用 / 关键词拦截可能误伤（例如聊天内容里出现“支付”“转账”）；被拦截时需用户手动操作。目标输入框不支持 `ACTION_SET_TEXT` 时 input_text 会失败。
 - 悬浮确认窗权限未开启时，截图与动作无法执行（只读的 ui_dump / current_app 仍可用）；手机操控总开关不持久化，App 进程重启后自动关闭。
 - 无障碍服务是否保留由厂商 ROM 决定：vivo / iQOO 等可能因后台清理或安全限制名单自动关闭无障碍。请在设置页允许自启动 / 后台高耗电 / 忽略电池优化并锁定最近任务；本版提供厂商设置快捷入口与“无障碍诊断”（含 `accessibility.log`）用于确认服务是否连接。Android 没有标准的“自启动权限”可供 App 声明或弹窗申请。系统保存无障碍服务名时可能使用短格式（`包名/.Service`）或完整格式；本版两种都识别。
+- **自动恢复无障碍（0.9.1，默认关闭）**：与 DSH Go 的 `A11yKeeper` 同理，需要一次性授予 `WRITE_SECURE_SETTINGS`（普通权限弹窗无法授予；设置页可复制 `adb shell pm grant ...` 命令，或通过 Shizuku 一键授予）。开启后，系统把 DSH Lite 从无障碍列表移除或服务长时间未连接时，会在打开 App 时写回/重绑；因此**在系统设置里关闭“屏幕读取”会被自动重新打开**，要停用请在 DSH Lite 设置页关闭此功能。强制停止 App 后无障碍仍会被系统清掉，重新打开 DSH Lite 才会恢复。未授予该权限时自动恢复不会生效，行为与之前相同。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
 - 首次解压约 1.3 GB，需要约 2 GB 可用空间；APK 约 190 MB。
 
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.9.0-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.9.1-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
@@ -126,7 +127,7 @@ python3 scripts/check_version.py
 ./gradlew :app:lintArm64Debug --stacktrace --no-daemon
 ```
 
-- 单元测试（JVM，无需模拟器）：`FileNames` 文件名清洗、`SafePaths` SAF 相对路径校验、`SensitiveRules` 敏感应用/关键词规则、`StartupTheme` YAML 主题解析。
+- 单元测试（JVM，无需模拟器）：`FileNames` 文件名清洗、`SafePaths` SAF 相对路径校验、`SensitiveRules` 敏感应用/关键词规则、`StartupTheme` YAML 主题解析、`ComponentIds` 无障碍/通知监听服务名全短格式、`SandboxProbeOutput` Landlock 探测输出、`KeeperPlan` 无障碍自动恢复状态机。
 - Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 25 warnings。
 - `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致。
 

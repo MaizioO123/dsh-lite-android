@@ -1,5 +1,24 @@
 # 更新日志
 
+## [0.9.1] - 2026-12-29
+
+> 无障碍自动恢复：对齐 DSH Go 的 A11yKeeper，新增 WRITE_SECURE_SETTINGS 授权（ADB 命令 / Shizuku 一键）与自动写回 / 重绑。
+
+### 新增
+- `AccessibilityKeeper` + `KeeperPlan`（默认关闭，偏好键 `a11y_auto_restore`）：系统把本服务从 `enabled_accessibility_services` 删除时写回完整组件名并置 `accessibility_enabled=1`；仍在列表但超过 10 秒未连接时移除、等 1 秒再写回以强制重绑；连续写退避 5s→10min，服务稳定 60s 后清零；保留其他无障碍服务并兼容短格式条目。触发点：MainActivity.onCreate、SettingsActivity.onResume、DshService 每 5 秒循环；恢复记录写入 `accessibility.log`（`keeper: ...`）。
+- 设置页新增“自动恢复无障碍”按钮与状态（未开启 / 已开启 / 已开启但缺少系统设置权限）；授权弹窗可复制 `adb shell pm grant com.dshlite.preview android.permission.WRITE_SECURE_SETTINGS`，或点“通过 Shizuku 授予”。
+- 接入 Shizuku 13.1.5（`dev.rikka.shizuku:api/provider`）：清单声明 `WRITE_SECURE_SETTINGS`、`moe.shizuku.manager.permission.API_V23`、`ShizukuProvider`；AIDL `ISecureSettingsGrant` + `SecureSettingsGrantService`（Shizuku UserService，shell/root 进程）执行 `pm grant`，仅允许本应用 UID 调用并仅授权本包。Shizuku 未运行时不崩溃，显示 ADB 命令提示。
+- 开启后：系统移除/长时间未连接会自动写回重绑；**在系统设置里关闭无障碍也会被自动重新打开**，要在 DSH Lite 设置页关闭自动恢复；强制停止后系统会清除无障碍，重新打开 DSH Lite 才恢复（与 DSH Go 的说明一致）。
+- 新增 `KeeperPlanTest`（6 个用例），JVM 单测共 41 个。
+
+### 验证
+- Android 15 x86_64 模拟器：`adb shell pm grant com.dshlite.preview android.permission.WRITE_SECURE_SETTINGS` 后，在设置页开启自动恢复；`adb shell am force-stop` 使系统把 `enabled_accessibility_services` 清为 null、`accessibility_enabled=0`；重新打开 DSH Lite 后 keeper 自动写回完整服务名、置 `accessibility_enabled=1`，`dumpsys accessibility` 显示服务已绑定，`accessibility.log` 记录 `keeper: re-added ...`。撤销权限后设置页正确显示“已开启，但缺少系统设置权限”，授权弹窗显示 ADB 命令与 Shizuku 未运行提示，App 未崩溃。
+- Shizuku 一键授予的实际流程需要设备启动 Shizuku，真机未实测；APK 编译与打包通过。
+- 对比 DSH Go：`A11yKeeper.kt` 同样依赖 `WRITE_SECURE_SETTINGS`（经 Shizuku / 自连 ADB / root 授予）且只在其手机操控总开关开启时自动写回/重绑；0.9.1 因手机操控总开关按设计不持久化，使用独立、默认关闭的持久开关作为同意。
+
+### 说明
+- 未授予 `WRITE_SECURE_SETTINGS` 时自动恢复不会生效，行为与 0.9.0 相同；这是 Android 的系统权限限制，普通弹窗无法授予。
+
 ## [0.9.0] - 2026-12-29
 
 > 沙盒隔离：探测并启用 DSH 的 Landlock 文件写入限制，并在 PRoot 下用自定义 runner 适配 `PROOT_LOADER` 与绑定挂载。

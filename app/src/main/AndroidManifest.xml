@@ -20,6 +20,12 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Auto-restore accessibility (opt-in) needs this; the user grants it only via ADB or Shizuku. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Shizuku's shell-uid UserService path for the one-tap grant. -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <!-- SMS / call log permissions imply telephony; keep the app installable on tablets. -->
     <uses-feature
@@ -94,5 +100,14 @@
                 <action android:name="com.dshlite.preview.action.CONTROL_STOP" />
             </intent-filter>
         </receiver>
+
+        <!-- Shizuku binder provider; only used when the user taps "通过 Shizuku 授予". -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>

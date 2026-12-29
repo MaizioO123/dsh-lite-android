@@ -14,8 +14,8 @@ android {
         minSdk = 26
         // Same as Termux / DSH Go: keep executing bundled binaries from app-private files allowed.
         targetSdk = 28
-        versionCode = 15
-        versionName = "0.9.0"
+        versionCode = 16
+        versionName = "0.9.1"
     }
 
     flavorDimensions += "abi"
@@ -43,6 +43,10 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+
+    buildFeatures {
+        aidl = true
     }
 
     androidResources {
@@ -96,5 +100,7 @@ android {
 dependencies {
     implementation("org.tukaani:xz:1.10")
     implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
 }
