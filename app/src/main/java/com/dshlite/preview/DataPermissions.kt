@@ -39,6 +39,8 @@ object DataPermissions {
     const val KEY_LOCATION = "location"
     const val KEY_SMS = "sms"
     const val KEY_CALL_LOG = "call_log"
+    const val KEY_ACCESSIBILITY = "accessibility"
+    const val KEY_OVERLAY = "overlay"
 
     enum class Kind { RUNTIME, SPECIAL, SAF, NONE }
 
@@ -143,6 +145,20 @@ object DataPermissions {
             kind = Kind.RUNTIME,
             permissions = listOf(Manifest.permission.READ_CALL_LOG),
         ),
+        Item(
+            key = KEY_ACCESSIBILITY,
+            label = "屏幕读取（无障碍）",
+            what = "读取当前界面的文本、控件结构，供只读的 ui_dump / current_app 使用",
+            explanation = "开启后，DSH Lite 的无障碍服务可以读取当前前台界面的文本、控件类型、可点击/可编辑状态与坐标，用于回答“屏幕上有什么”和后续的手机操控。\n\n该服务本身不点击、不输入；只有另外开启“手机操控总开关”后，截图/点击/滑动/输入/打开应用才可用，并且每次都会在手机上弹窗由你确认。密码框文本会隐藏，系统设置/权限/安装/金融等敏感界面会被拦截。\n\nAndroid 13+ 侧载应用如果无障碍开关是灰色的，请先到 应用信息 → 右上角菜单 → 允许受限设置。你可以随时在系统无障碍设置中关闭。",
+            kind = Kind.SPECIAL,
+        ),
+        Item(
+            key = KEY_OVERLAY,
+            label = "悬浮确认窗（显示在其他应用上层）",
+            what = "在 DSH Lite 处于后台、正在操控其他应用时，于屏幕上方显示确认弹窗",
+            explanation = "手机操控需要在你当前正在使用的应用上方弹出确认框（显示将要点击/输入/截图的内容）。这需要“显示在其他应用上层”（悬浮窗）权限。\n\nDSH Lite 只用它在每次动作前显示确认弹窗和紧急停止入口，不会常驻遮挡屏幕。你可以随时在系统设置中撤销该权限。",
+            kind = Kind.SPECIAL,
+        ),
     )
 
     fun item(key: String): Item? = items.firstOrNull { it.key == key }
@@ -166,6 +182,8 @@ object DataPermissions {
         KEY_NOTIFICATIONS -> notificationListenerEnabled(context)
         KEY_USAGE -> usageAccessEnabled(context)
         KEY_SHARED_FILES -> SharedFiles.treeUri(context) != null
+        KEY_ACCESSIBILITY -> DshAccessibilityService.isEnabled(context)
+        KEY_OVERLAY -> Settings.canDrawOverlays(context)
         else -> {
             val item = item(key) ?: return false
             if (item.permissions.isEmpty()) false
@@ -196,6 +214,8 @@ object DataPermissions {
         KEY_NOTIFICATIONS -> if (isGranted(context, key)) "已开启" else "未开启（点击开启）"
         KEY_USAGE -> if (isGranted(context, key)) "已开启" else "未开启（点击开启）"
         KEY_SHARED_FILES -> if (isGranted(context, key)) "已选择目录" else "未选择（点击选择）"
+        KEY_ACCESSIBILITY -> if (isGranted(context, key)) "已开启" else "未开启（点击开启）"
+        KEY_OVERLAY -> if (isGranted(context, key)) "已开启" else "未开启（点击开启）"
         else -> if (isGranted(context, key)) "已授权" else "未授权（点击授权）"
     }
 
@@ -206,6 +226,12 @@ object DataPermissions {
     }
 
     fun deniedMessage(context: Context, key: String): String {
+        if (key == KEY_ACCESSIBILITY) {
+            return "未授权：无法读取当前界面。请让用户打开「DSH Lite → 设置 → 数据权限」，开启「屏幕读取（无障碍）」后再试。未授权时不会返回任何界面数据。"
+        }
+        if (key == KEY_OVERLAY) {
+            return "未授权：缺少悬浮确认窗权限，无法在屏幕上显示确认框。请让用户打开「DSH Lite → 设置 → 数据权限」，开启「悬浮确认窗」后再试。未授权不会执行任何操作。"
+        }
         val item = item(key)
         val label = item?.label ?: key
         return when (item?.kind) {

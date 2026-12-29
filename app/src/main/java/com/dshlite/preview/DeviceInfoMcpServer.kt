@@ -153,7 +153,9 @@ class DeviceInfoMcpServer(
                         toolResult("未知工具：$name", true)
                     } else {
                         try {
-                            toolResult(tool.handler(args), false)
+                            val raw = tool.handler(args)
+                            if (raw is DeviceToolResult) raw.toJson()
+                            else toolResult(raw.toString(), false)
                         } catch (e: PermissionRequiredException) {
                             DataPermissions.notifyIfNeeded(context, e.key)
                             log("POST tools/call $name -> permission required: ${e.key}")

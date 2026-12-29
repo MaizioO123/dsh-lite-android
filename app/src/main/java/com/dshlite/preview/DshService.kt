@@ -39,6 +39,7 @@ class DshService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ControlGuard.ensureInitialized(this)
         createChannel()
     }
 
@@ -371,7 +372,8 @@ class DshService : Service() {
                     headers:
                       Authorization: Bearer $token
                     failOnStartupError: false
-                    toolCallTimeoutMs: 15000
+                    # Control tools may wait up to 60 s for native confirmation.
+                    toolCallTimeoutMs: 90000
             # Tool approvals stay enabled while PRoot lacks a usable sandbox.
             # Keep sandbox mode danger-full-access (set in the launch env) but
             # restore the ask approval policy for new sessions.

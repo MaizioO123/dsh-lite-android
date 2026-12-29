@@ -83,6 +83,7 @@ class MainActivity : Activity() {
         startupDark = StartupTheme.isDark(this)
         setTheme(if (startupDark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
         super.onCreate(savedInstanceState)
+        ControlGuard.ensureInitialized(this)
         applySystemBars()
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         buildUi()

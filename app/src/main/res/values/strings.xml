@@ -4,4 +4,6 @@
     <string name="settings_title">DSH Lite 设置</string>
     <string name="shortcut_settings_short">运行状态</string>
     <string name="shortcut_settings_long">DSH Lite 运行状态与设置</string>
+    <string name="accessibility_label">DSH Lite 屏幕读取</string>
+    <string name="accessibility_description">供 DSH 手机操控工具读取当前界面并执行已确认的操作。密码框和敏感界面会被拦截；点击、输入、截图等动作需要额外开启总开关并在手机上弹窗确认。</string>
 </resources>

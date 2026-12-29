@@ -8,12 +8,37 @@ class DeviceTool(
     val name: String,
     val description: String,
     val inputSchema: JSONObject,
-    val handler: (JSONObject) -> String,
+    val handler: (JSONObject) -> Any,
 ) {
     fun descriptor(): JSONObject = JSONObject()
         .put("name", name)
         .put("description", description)
         .put("inputSchema", inputSchema)
+}
+
+/** Either a plain text result or MCP content blocks (e.g. an image screenshot). */
+class DeviceToolResult(val content: JSONArray, val isError: Boolean = false) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("content", content)
+        .put("isError", isError)
+
+    companion object {
+        fun text(text: String): DeviceToolResult = DeviceToolResult(
+            JSONArray().put(JSONObject().put("type", "text").put("text", text))
+        )
+
+        fun image(base64: String, mime: String, caption: String): DeviceToolResult {
+            val arr = JSONArray()
+                .put(JSONObject().put("type", "text").put("text", caption))
+                .put(
+                    JSONObject()
+                        .put("type", "image")
+                        .put("data", base64)
+                        .put("mimeType", mime)
+                )
+            return DeviceToolResult(arr)
+        }
+    }
 }
 
 /** Registry of all read-only device tools exposed over MCP. */
@@ -165,6 +190,85 @@ object DeviceTools {
                 DataPermissions.require(context, DataPermissions.KEY_CALL_LOG)
                 CallLogReader.query(context, args)
             },
+
+            DeviceTool(
+                "ui_dump",
+                "读取当前前台界面的无障碍节点树（应用包名、文本、控件类型、可点击/可编辑状态、屏幕像素坐标等），只读。需要用户开启“屏幕读取（无障碍）”，未授权时报错。密码框文本会隐藏；系统设置/权限/安装/金融等敏感应用与含支付/验证码等敏感关键词的界面会被拦截。max_nodes 默认 200、最大 500；include_bounds 默认 true；include_view_ids 默认 false。",
+                schema(
+                    JSONObject()
+                        .put("max_nodes", prop("integer", "最多返回节点数，默认 200，最大 500"))
+                        .put("include_bounds", prop("boolean", "是否返回屏幕像素坐标，默认 true"))
+                        .put("include_view_ids", prop("boolean", "是否返回资源 ID，默认 false")),
+                ),
+            ) { args -> ControlTools.uiDump(context, args) },
+
+            DeviceTool(
+                "current_app",
+                "返回当前前台应用的名称与包名（只读）。需要无障碍授权。",
+                noArgs,
+            ) { ControlTools.currentApp(context) },
+
+            DeviceTool(
+                "screen_shot",
+                "截取当前屏幕并返回图片（JPEG）。需要 Android 11+、无障碍授权、开启“手机操控总开关”和“悬浮确认窗”，且每次都会在手机上弹窗由用户确认；敏感界面会被拦截。只读截图，不会点击或输入。",
+                noArgs,
+            ) { ControlTools.screenShot(context) },
+
+            DeviceTool(
+                "tap",
+                "在屏幕像素坐标点击一次。需要无障碍、手机操控总开关和悬浮确认窗，每次调用都会在手机上弹窗由用户确认；不允许操控 DSH Lite 自身界面，敏感界面会被拦截。x/y 为屏幕像素坐标，可从 ui_dump 的 bounds 取得。",
+                schema(
+                    JSONObject()
+                        .put("x", prop("integer", "屏幕像素 x 坐标"))
+                        .put("y", prop("integer", "屏幕像素 y 坐标")),
+                    required = listOf("x", "y"),
+                ),
+            ) { args -> ControlTools.tap(context, args) },
+
+            DeviceTool(
+                "swipe",
+                "从 (x1,y1) 滑动到 (x2,y2)。需要无障碍、手机操控总开关和悬浮确认窗，每次调用都会在手机上弹窗确认；不允许操控 DSH Lite 自身界面，敏感界面会被拦截。坐标单位为屏幕像素；duration_ms 默认 300、范围 50–3000。",
+                schema(
+                    JSONObject()
+                        .put("x1", prop("integer", "起点 x（屏幕像素）"))
+                        .put("y1", prop("integer", "起点 y（屏幕像素）"))
+                        .put("x2", prop("integer", "终点 x（屏幕像素）"))
+                        .put("y2", prop("integer", "终点 y（屏幕像素）"))
+                        .put("duration_ms", prop("integer", "滑动持续时间毫秒，默认 300，范围 50–3000")),
+                    required = listOf("x1", "y1", "x2", "y2"),
+                ),
+            ) { args -> ControlTools.swipe(context, args) },
+
+            DeviceTool(
+                "input_text",
+                "向当前获得输入焦点的可编辑输入框写入文本（默认替换原文本，append=true 时追加）。需要无障碍、手机操控总开关和悬浮确认窗；每次都会在手机上弹窗确认并显示文本摘要；不能写入密码框；敏感界面会被拦截。",
+                schema(
+                    JSONObject()
+                        .put("text", prop("string", "要写入的文本"))
+                        .put("append", prop("boolean", "是否追加到现有文本后，默认 false")),
+                    required = listOf("text"),
+                ),
+            ) { args -> ControlTools.inputText(context, args) },
+
+            DeviceTool(
+                "press_key",
+                "执行系统按键：home（返回桌面）、back（返回）、recents（最近任务）。需要无障碍、手机操控总开关和悬浮确认窗；每次弹窗确认。",
+                schema(
+                    JSONObject()
+                        .put("key", prop("string", "home、back 或 recents")),
+                    required = listOf("key"),
+                ),
+            ) { args -> ControlTools.pressKey(context, args) },
+
+            DeviceTool(
+                "open_app",
+                "打开指定应用（可用完整包名或应用名称关键词；关键词匹配多个时会列出候选包名）。需要手机操控总开关和悬浮确认窗，每次弹窗确认。",
+                schema(
+                    JSONObject()
+                        .put("app", prop("string", "应用包名或名称关键词")),
+                    required = listOf("app"),
+                ),
+            ) { args -> ControlTools.openApp(context, args) },
 
             DeviceTool(
                 "system_info_permissions",

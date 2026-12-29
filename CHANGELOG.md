@@ -1,5 +1,26 @@
 # 更新日志
 
+## [0.8.0] - 2026-12-29
+
+> V2 手机操控第一阶段 + 第二阶段：无障碍读屏、悬浮确认窗、截图、点击/滑动/输入/系统按键/打开应用，以及总开关、敏感界面拦截、审计日志和紧急停止。
+
+### 新增
+- `DshAccessibilityService`（`res/xml/accessibility_service_config.xml`）：可读窗口内容、执行手势、截图；设置页“数据权限”新增“屏幕读取（无障碍）”，带侧载受限设置提示。
+- 新增 8 个 MCP 工具（总数 21）：只读 `ui_dump`（界面节点树，屏蔽密码文本，拦截敏感界面）、`current_app`；动作 `screen_shot`（Android 11+，返回 JPEG 图片内容块）、`tap`、`swipe`、`input_text`、`press_key`（home/back/recents）、`open_app`。
+- 悬浮确认窗（`SYSTEM_ALERT_WINDOW` + `TYPE_APPLICATION_OVERLAY`）：每次截图/动作弹出原生确认框（允许本次 / 拒绝 / 紧急停止），60 秒超时自动拒绝；在操作其他应用时也能显示。设置页新增“悬浮确认窗”授权项。
+- `ControlGuard` 手机操控总开关（仅内存、默认关闭、进程重启自动复位）；开启时显示常驻通知（紧急停止按钮）与审计；10 秒内最多 12 次动作的频率限制；紧急停止会拒绝挂起确认并关闭总开关。
+- 安全拦截：系统设置、权限控制器、安装器、SystemUI、常见银行/支付/验证器应用，以及包含支付、密码、验证码、转账等关键词的界面；禁止模型操控 DSH Lite 自身界面；密码框不返回文本。
+- `ControlAudit` 本地审计日志（`files/logs/control.log`），设置页可查看 / 复制 / 分享。
+- MCP 服务支持图片内容块返回（`DeviceToolResult`）；设备 MCP `toolCallTimeoutMs` 提升到 90 秒以等待用户确认。
+- 设置页“手机操控”区：总开关、审计日志入口；无障碍与悬浮窗授权项。
+
+### 验证
+- Android 15 x86_64 模拟器：`ui_dump` 读取桌面节点、`current_app` 正确；Settings 等敏感应用被 `ui_dump` / `tap` / `screen_shot` 拦截；`tap` 自我操控被拒绝。
+- `screen_shot` 返回 1600x2560 JPEG（约 153 KB base64 长度输出，重试后可稳定成功）。
+- `tap` 点击 Chrome 图标成功启动 Chrome；`swipe` 执行成功；`input_text` 把桌面搜索框改为 “hello dsh”；`press_key home` 返回桌面；`open_app` 打开 Chrome。
+- 每次动作均出现悬浮确认框；点击“紧急停止”后挂起操作失败、总开关关闭、通知移除，后续动作报“总开关已关闭”。
+- 审计日志记录请求确认、允许/拒绝、成功/失败与紧急停止。
+
 ## [0.7.0] - 2026-12-29
 
 > 保活与自动重启、下载进度/取消与大文件支持、键盘/旋转/主题同步等交互细节；CI 升级到 Node 24 版本的 actions。

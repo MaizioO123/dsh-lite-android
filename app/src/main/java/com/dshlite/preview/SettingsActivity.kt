@@ -39,6 +39,7 @@ class SettingsActivity : Activity() {
     private lateinit var versionText: TextView
     private lateinit var batteryText: TextView
     private lateinit var wakeButton: Button
+    private lateinit var controlButton: Button
     private lateinit var scrollView: ScrollView
     private val permissionButtons = LinkedHashMap<String, Button>()
     private var pendingRuntimePermission: String? = null
@@ -236,6 +237,40 @@ class SettingsActivity : Activity() {
             permissionButtons[item.key] = button
         }
 
+        val controlTitle = TextView(this).apply {
+            text = "手机操控"
+            textSize = 18f
+            setTextColor(fg)
+            setPadding(0, dp(26), 0, 0)
+        }
+        column.addView(controlTitle)
+        val controlNote = TextView(this).apply {
+            text = "总开关默认关闭。读取界面（ui_dump / current_app）只需“屏幕读取（无障碍）”；截图、点击、滑动、输入和打开应用需要总开关，并且每次都会在手机上弹窗确认。敏感界面（系统设置、权限/安装、支付/银行/验证码等）会被拦截；所有调用写入本地审计日志。"
+            textSize = 12f
+            setTextColor(sub)
+            setLineSpacing(0f, 1.25f)
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        column.addView(controlNote)
+        controlButton = Button(this).apply {
+            textSize = 13f
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setOnClickListener { toggleControl() }
+        }
+        column.addView(controlButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
+        val auditButton = Button(this).apply {
+            text = "查看操控审计日志"
+            setOnClickListener { showControlLogDialog() }
+        }
+        column.addView(auditButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+
         val backButton = Button(this).apply {
             text = "返回"
             setOnClickListener { finish() }
@@ -287,6 +322,12 @@ class SettingsActivity : Activity() {
         val keepAwake = getSharedPreferences(DataPermissions.PREFS, MODE_PRIVATE)
             .getBoolean(DshService.PREF_KEEP_AWAKE, true)
         wakeButton.text = "保持唤醒（运行期间）：${if (keepAwake) "已开启（点击关闭）" else "已关闭（点击开启）"}"
+        val control = ControlGuard.isEnabled()
+        controlButton.text = "手机操控总开关：" + when {
+            control && Settings.canDrawOverlays(this) -> "已开启（点击关闭）"
+            control -> "已开启，但缺少悬浮确认窗（点击关闭）"
+            else -> "已关闭（点击开启）"
+        }
         for ((key, button) in permissionButtons) {
             val item = DataPermissions.item(key) ?: continue
             val newText = "${item.label}：${DataPermissions.statusLabel(this, key)}"
@@ -502,6 +543,48 @@ class SettingsActivity : Activity() {
             .show()
     }
 
+    private fun toggleControl() {
+        if (ControlGuard.isEnabled()) {
+            ControlGuard.setEnabled(this, false)
+            refreshState()
+            Toast.makeText(this, "已关闭手机操控总开关", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val missing = ArrayList<String>()
+        if (!DshAccessibilityService.isEnabled(this)) missing += "屏幕读取（无障碍）"
+        if (!Settings.canDrawOverlays(this)) missing += "悬浮确认窗（显示在其他应用上层）"
+        if (missing.isNotEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("开启前需要先授权")
+                .setMessage("请在“数据权限”中先开启：\n\n" + missing.joinToString("\n") { "· $it" } + "\n\n授权后再回来打开总开关。")
+                .setPositiveButton("知道了", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("开启手机操控总开关")
+            .setMessage("开启后，DSH 的模型可以请求读取当前屏幕、截图，并执行点击、滑动、输入文本、返回/桌面按键和打开应用。\n\n· 每次截图或动作都会在手机上弹出原生确认框，由你选择“允许本次”或“拒绝”\n· 支付/密码/验证码等敏感界面会被拦截\n· 系统设置、权限/安装、银行/支付/验证器等应用会被拦截\n· 不允许操控 DSH Lite 自身界面\n· 所有调用写入本地审计日志\n\n关闭 App 进程后总开关会自动复位为关闭。确定开启？")
+            .setPositiveButton("开启") { _, _ ->
+                ControlGuard.setEnabled(this, true)
+                refreshState()
+                Toast.makeText(this, "手机操控已开启；每次动作都会弹窗确认", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showControlLogDialog() {
+        val file = File(File(filesDir, "logs"), "control.log")
+        val text = if (file.isFile) runCatching { file.readText().takeLast(12000) }.getOrDefault("") else ""
+        AlertDialog.Builder(this)
+            .setTitle("操控审计日志")
+            .setMessage(text.ifBlank { "（暂无操控记录）" })
+            .setPositiveButton("关闭", null)
+            .setNeutralButton("复制") { _, _ -> copyLog(text) }
+            .setNegativeButton("分享") { _, _ -> shareLog(text) }
+            .show()
+    }
+
     // ---- data permissions ----
 
     private fun onPermissionClicked(item: DataPermissions.Item) {
@@ -516,8 +599,35 @@ class SettingsActivity : Activity() {
             DataPermissions.KEY_USAGE ->
                 handleSpecialAccess(item, Settings.ACTION_USAGE_ACCESS_SETTINGS)
             DataPermissions.KEY_SHARED_FILES -> handleSharedFiles(item)
+            DataPermissions.KEY_ACCESSIBILITY ->
+                handleSpecialAccess(item, Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            DataPermissions.KEY_OVERLAY -> handleOverlayPermission(item)
             else -> handleRuntimePermission(item)
         }
+    }
+
+    private fun handleOverlayPermission(item: DataPermissions.Item) {
+        if (DataPermissions.isGranted(this, item.key)) {
+            AlertDialog.Builder(this)
+                .setTitle("${item.label}：已开启")
+                .setMessage("如需关闭，可在接下来的系统页面中撤销。")
+                .setPositiveButton("打开系统设置") { _, _ -> openOverlaySettings() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("开启「${item.label}」")
+            .setMessage(item.explanation)
+            .setPositiveButton("去开启") { _, _ -> openOverlaySettings() }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun openOverlaySettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }.onFailure { Toast.makeText(this, "无法打开悬浮窗权限设置", Toast.LENGTH_SHORT).show() }
     }
 
     private fun handleRuntimePermission(item: DataPermissions.Item) {
@@ -561,10 +671,12 @@ class SettingsActivity : Activity() {
 
     private fun handleSpecialAccess(item: DataPermissions.Item, action: String) {
         val granted = DataPermissions.isGranted(this, item.key)
-        val extra = if (item.key == DataPermissions.KEY_NOTIFICATIONS) {
-            "\n\n提示：Android 13+ 上，侧载安装的 App 如果系统设置里的开关是灰色的，需要先到 应用信息 → 右上角菜单 → 允许受限设置，再回来开启。"
-        } else {
-            ""
+        val extra = when (item.key) {
+            DataPermissions.KEY_NOTIFICATIONS ->
+                "\n\n提示：Android 13+ 上，侧载安装的 App 如果系统设置里的开关是灰色的，需要先到 应用信息 → 右上角菜单 → 允许受限设置，再回来开启。"
+            DataPermissions.KEY_ACCESSIBILITY ->
+                "\n\n提示：Android 13+ 上，侧载安装的 App 如果无障碍列表里的开关是灰色的，需要先到 应用信息 → 右上角菜单 → 允许受限设置，再回来开启。"
+            else -> ""
         }
         if (granted) {
             AlertDialog.Builder(this)
