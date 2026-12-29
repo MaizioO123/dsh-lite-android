@@ -1,6 +1,6 @@
 # DSH Lite for Android — 开发记录
 
-> 最后更新：2026-12-29。当前已发布版本 **0.8.2**（修复无障碍服务全/短格式识别导致的状态误判）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
+> 最后更新：2026-12-29。当前已发布版本 **0.9.0**（Landlock 沙盒自动探测与 PRoot 适配 runner）。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
 
 ## 1. 项目定位与硬约束
 
@@ -25,7 +25,7 @@
 ## 3. 引擎生命周期、保活与日志
 
 - `DshService` 前台服务启动 PRoot；入口 URL 由 stdout 的 `dsh web: http://127.0.0.1:<port>/?token=...` 解析，日志写入前把 token / Bearer 脱敏。
-- 环境变量：`DSH_PERMISSION_MODE=danger-full-access`（沙箱隔离关闭）；`NODE_OPTIONS=--dns-result-order=ipv4first --import=/opt/dsh-lite/direct/proot-dns.mjs`。
+- 环境变量：`DSH_PERMISSION_MODE` 在启动时按探测结果设置（Landlock 可用 → `workspace-write`，否则 `danger-full-access`，审批始终 `ask`）；`NODE_OPTIONS=--dns-result-order=ipv4first --import=/opt/dsh-lite/direct/proot-dns.mjs`。
 - 运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止/退出时释放）。
 - 引擎异常退出后等待 3 秒自动重启一次；自动重启后再次失败进入错误页并显示原因；每次手动启动重置计数。自动重启只针对 App 进程仍存活时引擎子进程退出；整个 App 进程被杀（例如部分 ROM 从最近任务划掉）不会自动恢复。
 - 通知栏：引擎常驻通知“打开 / 设置 / 停止”。通知权限在 Android 13+ 需要用户开启（设置页有“应用通知（授权提醒）”项）。
@@ -103,8 +103,11 @@
 
 ### DSH 自身权限（与电脑一致）
 
-- 环境 `DSH_PERMISSION_MODE=danger-full-access`，PRoot 下沙箱隔离仍关闭。
-- web patch 覆盖 `approval.policy=ask` 与权限预设（read-only / workspace-write / danger-full-access 的 approval=ask）。
+- `SandboxSupport.probe()` 以子进程执行内置 `landlock-run --probe`：Android 16 GKI 内核启用 Landlock 且 Android 16 seccomp 放行时探测成功；Android 15 及更早的探测进程会被 seccomp 用 SIGSYS 结束（exit 159，不影响 App），此时回退 `danger-full-access`。`dsh.log` 记录 `sandbox: landlock=... detail=... permissionMode=...`，设置页显示可用 / 不可用。
+- 可用时 `DSH_PERMISSION_MODE=workspace-write`，不可用时 `danger-full-access`；web patch 覆盖 `approval.policy=ask`，并将 `sandbox-policy.workspaceRoot` 与 `working-directory.defaultDirectory` 设为 `/root/workspace`。可用时权限预设暴露 read-only / workspace-write / danger-full-access（均 approval=ask）；不可用时只暴露 danger-full-access，避免选择必然失败的受限模式。
+- PRoot 下不能直接用 DSH 自带的 Landlock 档：它只授权访客根 `/`、`/tmp` 与工作区，但 PRoot 实际 `execve` 的是 `nativeLibraryDir` 里的 `PROOT_LOADER`（真实路径在授权根之外），会 `exec failed: Permission denied`（exit 125）；且 `/dev`、`/proc`、`/sys` 等 PRoot 绑定也不在访客根内。
+- 0.9.0 增加自定义 runner `/opt/dsh-lite/bin/sandbox-runner`（每次引擎启动由 `DshService.writeSandboxRunner` 生成）：解析 DSH 传入的 bwrap 兼容 profile（`--ro-bind` / `--dev` / `--proc` / `--tmpfs` / `--bind` / `--unshare-pid` / `--die-with-parent`），转换为内置 `landlock-run` 的 `--ro` / `--rw`；未识别参数失败关闭并输出 `dsh-lite-sandbox:`。额外授权访客 `/.dsh-lite-native`（`DshService` 将 `nativeLibraryDir` 绑到此处，供 Landlock 覆盖 `PROOT_LOADER`）、`/dev`、`/proc`、`/sys`、按存在的 `/system` `/apex` `/dev/ptmx` `/dev/pts`、`/root/workspace`、`/dev/null`；`workspace-write` 时由 `--bind` 得到工作区可写、`--tmpfs /tmp` 得到 `/tmp` 可写，read-only 时二者只读。**不**授权 `/root/.dsh`，所以沙盒内 bash 读不到凭据 / 会话（DSH 自身文件读取工具仍可读）。
+- 沙盒只是文件写入限制（与 DSH 上游 Landlock 档能力一致），没有网络、PID、挂载或进程可见性隔离；界面文案不得说成完整隔离。
 - 用户真机反馈（0.3.0 后）：审批流程可用，行为与电脑类似——选择“完全访问”时不会弹审批，带 `ask` 的模式才弹。
 - 旧会话若持久化了旧策略，需要在会话权限选择器切换一次或新建会话。
 
@@ -118,8 +121,8 @@ python3 scripts/check_version.py
 ./gradlew :app:lintArm64Debug --stacktrace --no-daemon
 ```
 
-- JVM 单元测试（29 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）。
-- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 27 warnings（硬编码中文文本等警告）。
+- JVM 单元测试（35 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）、`SandboxProbeOutputTest`（6）。
+- Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）；当前 0 errors / 25 warnings（硬编码中文文本等警告）。
 - 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
 
 ### 构建 APK
@@ -164,6 +167,7 @@ bash runtime/install-assets.sh
 - 联系人必须关键词；短信/通话/日历限制天数条数；定位仅前台单次；通知/相册/共享文件等只读与范围限制见上表。
 - 运行时约 1.3 GB，首次启动需要约 2 GB 可用空间，APK 约 190 MB。
 - V2 操控已在用户 arm64 真机（vivo OriginOS 7）验证正常；用户反馈无障碍“启用马上变未启用、退出后实际又启用”。0.8.2 定位到 App 侧一个真实 bug：系统以短格式 `pkg/.Service` 保存服务名，原判断只认完整格式，导致系统已启用/已连接时仍误报未开启（`permission required: accessibility`）。已修复并用模拟器短格式实测通过（`current_app` 成功、`system_info_permissions` 显示已连接）；**2026-12-29 用户真机确认 0.8.2 安装后无障碍正常可用**。
+- 沙盒隔离：0.9.0 实现 Landlock 探测 + 自定义 PRoot runner；在 WSL（内核 6.18，Landlock 可用）用真实 rootfs + PRoot + 显式 loader 授权验证：workspace-write 下工作区写入成功，工作区外与 `/root/.dsh` 写入被拒，`/proc`、`/dev/urandom` 可读，Node crypto 可运行；read-only 下工作区与 `/tmp` 写入被拒、工作区可读；未授权 loader 时复现 `exec failed: Permission denied`，加入后通过。Android 15 模拟器只验证了探测失败（SIGSYS exit 159）→ 自动回退 `danger-full-access`，App 未崩溃；Android 16 真机效果待用户验证。
 - 不包含 Shizuku / ADB。
 
 ## 9. 待办 / 路线图
@@ -171,7 +175,7 @@ bash runtime/install-assets.sh
 - **真机验证**：0.8.2 已由用户在 vivo OriginOS 7 确认无障碍正常；如之后偶发被系统关闭，仍可收集“无障碍诊断”文本与 `accessibility.log` 判断是否为厂商后台策略。其他新功能（权限授权、userdata 迁移与重建、上传下载、保活/自动重启）按需回归。
 - **V2 安全深化**：更多敏感应用/关键词规则、每个应用的策略、审计导出、操作确认的更多选项；按真机反馈调整。
 - **Shizuku / ADB**（可选增强）：需用户明确授权并纳入统一审计/确认。
-- **沙箱隔离可行性验证**：Landlock / bwrap / PRoot 组合探测。
+- **沙盒真机验证**：在用户 vivo Android 16 真机上确认设置页显示“可用”、`workspace-write` 会话可写工作区、写到工作区外被拒；如探测“不可用”，确认是本机内核 / seccomp 限制还是需要其他方案（PRoot 自定义挂载 / 其它后端）。
 - **运行时独立更新**：不随 App 升级也能更新 DSH；工作区导入导出。
 - **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
 - **体积与启动优化**；更多只读信息字段（图片内容等，按需授权）。
@@ -182,7 +186,7 @@ bash runtime/install-assets.sh
 - 保留 `com.dshlite.preview` 包名用于覆盖升级；显示名从 0.2.0 起为 DSH Lite。
 - targetSdk 固定 28（PRoot 执行私有目录二进制）；不接受为过 Play 审核而升级。
 - 保持官方 DSH Web UI，不重写聊天界面；壳层只做生命周期、导航、文件传输、权限与设备工具。
-- 审批恢复为 ask，但完全访问语义与桌面一致（不弹审批）；沙箱暂不启用并明确告知。
+- 审批恢复为 ask，但完全访问语义与桌面一致（不弹审批）；沙盒按设备能力自动启用（Landlock），不可用时回退完全访问并明确告知；只限制文件写入，不夸大隔离范围。
 - 用户数据独立于运行时，重建运行时不触碰用户数据；首次升级自动迁移。
 - 手机操控默认关闭、总开关不持久化、每次动作原生确认、敏感界面拦截、不可自我操控、审计日志。
 - 悬停确认窗采用 `TYPE_APPLICATION_OVERLAY`（后台启动 Activity 受限）。

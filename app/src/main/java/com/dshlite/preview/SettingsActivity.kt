@@ -39,6 +39,9 @@ class SettingsActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var versionText: TextView
     private lateinit var batteryText: TextView
+    private var approvalText: TextView? = null
+    @Volatile private var sandboxProbe: SandboxSupport.Probe? = null
+    @Volatile private var sandboxProbing = false
     private lateinit var wakeButton: Button
     private lateinit var controlButton: Button
     private lateinit var scrollView: ScrollView
@@ -61,6 +64,7 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         applyWindowTheme()
         buildUi()
+        startSandboxProbe()
         focusPermissionFromIntent(intent)
     }
 
@@ -119,14 +123,15 @@ class SettingsActivity : Activity() {
         }
         column.addView(versionText)
 
-        val approvalText = TextView(this).apply {
-            text = "工具审批：已开启（新会话默认询问）\n沙箱隔离：暂缓启用（工具以完全访问模式在 PRoot 内运行）"
+        val approval = TextView(this).apply {
+            text = approvalSummary()
             textSize = 13f
             setTextColor(sub)
             setLineSpacing(0f, 1.25f)
             setPadding(0, dp(12), 0, 0)
         }
-        column.addView(approvalText)
+        approvalText = approval
+        column.addView(approval)
 
         batteryText = TextView(this).apply {
             text = "电池优化：读取中…"
@@ -350,6 +355,37 @@ class SettingsActivity : Activity() {
             val newText = "${item.label}：${DataPermissions.statusLabel(this, key)}"
             if (button.text.toString() != newText) button.text = newText
         }
+        approvalText?.text = approvalSummary()
+    }
+
+    private fun approvalSummary(): String {
+        val base = "工具审批：已开启（新会话默认询问）"
+        val probe = sandboxProbe
+        return when {
+            probe == null -> "$base\n沙盒隔离：检测中…"
+            probe.available ->
+                "$base\n沙盒隔离：可用（Landlock）；新会话默认 workspace-write（bash 仅可写工作区与 /tmp）"
+            else ->
+                "$base\n沙盒隔离：不可用（当前系统内核不支持或被系统策略禁止）；工具以完全访问模式运行"
+        }
+    }
+
+    private fun startSandboxProbe() {
+        if (sandboxProbing || sandboxProbe != null) return
+        sandboxProbing = true
+        Thread {
+            val result = if (RuntimeInstaller.isReady(this@SettingsActivity)) {
+                SandboxSupport.probe(this@SettingsActivity)
+            } else {
+                SandboxSupport.Probe(false, "runtime not ready")
+            }
+            sandboxProbe = result
+            sandboxProbing = false
+            runOnUiThread { refreshState() }
+        }.apply {
+            isDaemon = true
+            name = "sandbox-probe"
+        }.start()
     }
 
     private fun sendAction(action: String) {

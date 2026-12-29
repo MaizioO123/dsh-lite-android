@@ -10,7 +10,7 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.8.2**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.9.0**。
 
 开发记录（功能状态、权限与安全模型、设计决策、发版检查清单、待办）：[DEVELOPMENT.md](DEVELOPMENT.md)。
 
@@ -53,8 +53,8 @@
   撤销授权后工具立即失效；通过工具读取的数据会随对话发送给模型提供方。
 - **基础生命周期**：前台服务常驻通知（打开 / 停止）、启动失败页、查看运行日志、重试；日志中的入口 token 会脱敏。
 - **保活与自动恢复**：引擎运行期间默认持有 `PARTIAL_WAKE_LOCK`（设置页可切换，停止引擎自动释放）；引擎异常退出后等待 3 秒自动重启一次（仍失败才报错），每次手动启动会重置。设置页提供按厂商 ROM 提示的“后台保活指引”。
-- **工具审批**：恢复了 DSH 的审批策略（`ask`）；沙箱隔离仍暂缓启用，工具在 PRoot 内以完全访问模式运行，但新会话的敏感工具调用会走官方审批卡片。
-- **极简设置与运维页**：查看运行时状态、版本与用户数据位置、启动 / 停止 / 重启引擎、重建运行时（只替换运行时，用户数据独立保留）、保持唤醒开关与后台保活指引、自启动 / 后台管理设置快捷入口、打开应用信息（允许受限设置）、无障碍诊断（系统开关 / 服务连接 / 日志）、手机操控总开关与操控审计日志、查看 / 复制 / 分享日志、电池优化设置入口。可从应用内加载页、通知栏“设置”或长按应用图标的“运行状态”快捷方式进入。
+- **工具审批与沙盒隔离**：审批策略保持 `ask`。启动时用内置 `landlock-run --probe` 探测：在支持 Landlock 的系统（Android 16+，内核启用 Landlock 且系统 seccomp 放行）新会话默认进入 `workspace-write`，bash 只能写会话工作区、`/tmp` 与必要的设备节点，写不到 DSH 配置 / 凭据或运行时；`read-only` 可选。不支持的旧系统自动回退为 `danger-full-access`（审批仍开启）。沙盒只限制文件写入，不提供网络、PID、挂载或进程可见性隔离。
+- **极简设置与运维页**：查看运行时状态、版本与用户数据位置、沙盒隔离状态（Landlock 可用 / 不可用）、启动 / 停止 / 重启引擎、重建运行时（只替换运行时，用户数据独立保留）、保持唤醒开关与后台保活指引、自启动 / 后台管理设置快捷入口、打开应用信息（允许受限设置）、无障碍诊断（系统开关 / 服务连接 / 日志）、手机操控总开关与操控审计日志、查看 / 复制 / 分享日志、电池优化设置入口。可从应用内加载页、通知栏“设置”或长按应用图标的“运行状态”快捷方式进入。
 - **返回键适配**：Android 返回键按界面层级逐层返回（弹窗 / 菜单 → 左侧抽屉 → 右侧面板 → 插件设置子页 → 全局面板 → 会话），主界面才退回桌面。
 - **启动页跟随外观设置**：原生加载 / 解压页和 WebView 底色会读取 DSH 的 `ui-theme.preference`（dark / light / system）；选深色后重启不再出现白色启动页，选 system 时跟随 Android 系统深色模式。
 - **移动端交互细节**：软键盘使用 `adjustResize`（实测输入框不被遮挡）；旋转屏幕保留 WebView 状态并重新布局；DSH 界面主题变化时实时同步状态栏 / 导航栏颜色和 WebView 底色；手机宽度下官方界面按 viewport 自适应，无横向溢出。
@@ -65,7 +65,7 @@
 ## 当前状态与已知限制
 
 - **核心功能已在 arm64 真机验证**：登录、对话、基础系统信息读取、暗色模式切换正常。
-- **沙箱隔离仍关闭**：为绕过 PRoot 下不可用的 bwrap/Landlock，当前版本启动 DSH 时设置 `DSH_PERMISSION_MODE=danger-full-access`；审批策略已恢复为 `ask`（新会话生效；旧会话若保留了旧的 `never` 策略，可在会话权限选择器里切换一次）。
+- **沙盒隔离按设备能力自动启用**：需要内核启用 Landlock 且系统 seccomp 放行（Android 15 及更早通常不可用；Android 15 模拟器上探测子进程被 seccomp 以 SIGSYS 结束，App 自动回退）。可用时 `DSH_PERMISSION_MODE=workspace-write`，不可用时 `danger-full-access`，审批策略始终为 `ask`。沙盒只限制**文件写入**（DSH 的 bash 与文件工具），不提供网络、PID 或挂载隔离；`workspace-write` 允许会话工作区、`/tmp` 与必要设备节点，`read-only` 禁止写入。沙盒开启时 bash 不能读取 `/root/.dsh`（含凭据 / 会话）；DSH 自身的文件读取工具不受影响。旧会话的权限选择不会被自动改写，如旧会话停留在旧模式，请在会话权限选择器切换一次或新建会话。
 - 用户数据目录为 `files/userdata/dsh` 与 `files/userdata/workspace`，启动时通过 PRoot bind 回 `/root/.dsh` 与 `/root/workspace`；重建运行时只替换 `files/runtime`，不保留 guest 临时文件。
 - 通知监听只能看到开启之后收到的新通知；相册只返回图片元数据，不返回图片内容；共享文件只读文本文件，不能写入/删除；剪贴板在 App 后台时系统禁止读取。
 - 自动重启每次手动启动只尝试一次（自动重启后再次崩溃会停在错误页）。
@@ -85,7 +85,7 @@
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.8.2-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.9.0-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
@@ -127,7 +127,7 @@ python3 scripts/check_version.py
 ```
 
 - 单元测试（JVM，无需模拟器）：`FileNames` 文件名清洗、`SafePaths` SAF 相对路径校验、`SensitiveRules` 敏感应用/关键词规则、`StartupTheme` YAML 主题解析。
-- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 27 warnings。
+- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 25 warnings。
 - `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致。
 
 ### 本地

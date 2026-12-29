@@ -103,10 +103,26 @@ class DshService : Service() {
             val dshData = UserData.dshDir(this)
             val workspaceData = UserData.workspaceDir(this)
             appendLog(logFile, "userdata: ${UserData.rootDir(this).absolutePath}")
+            val sandbox = SandboxSupport.probe(this)
+            val sandboxOn = sandbox.available
+            val permissionMode = if (sandboxOn) {
+                SandboxSupport.SANDBOX_MODE
+            } else {
+                SandboxSupport.FALLBACK_MODE
+            }
+            appendLog(
+                logFile,
+                "sandbox: landlock=${if (sandboxOn) "available" else "unavailable"} " +
+                    "(${sandbox.detail}); permissionMode=$permissionMode"
+            )
+            if (sandboxOn) {
+                File(rootfs, SandboxSupport.GUEST_NATIVE_DIR.removePrefix("/")).mkdirs()
+                writeSandboxRunner(rootfs)
+            }
             writeResolvConf(rootfs)
             val mcp = DeviceInfoMcpServer(this) { message -> appendLog(logFile, "mcp: $message") }.start()
             mcpServer = mcp
-            writeWebPatch(rootfs, mcp.port, mcp.token)
+            writeWebPatch(rootfs, mcp.port, mcp.token, sandboxOn)
             appendLog(logFile, "device MCP started on 127.0.0.1:${mcp.port}")
             val port = pickPort()
             EngineState.port = port
@@ -129,12 +145,17 @@ class DshService : Service() {
                 "DSH_HOME=/root/.dsh",
                 "XDG_DATA_DIRS=/usr/local/share:/usr/share:/system",
                 "NODE_OPTIONS=--dns-result-order=ipv4first --import=/opt/dsh-lite/direct/proot-dns.mjs",
-                "DSH_PERMISSION_MODE=danger-full-access",
+                "DSH_PERMISSION_MODE=$permissionMode",
             )
             val argv = ArrayList<String>()
             argv += "/system/bin/sh"
             argv += wrapper.absolutePath
             argv += "$nativeDir/libproot.so"
+            if (sandboxOn) {
+                // PRoot execs the guest through this loader (nativeLibraryDir);
+                // expose it to the guest so the sandbox runner can grant it to Landlock.
+                argv += listOf("-b", "$nativeDir:${SandboxSupport.GUEST_NATIVE_DIR}")
+            }
             argv += listOf(
                 "--kill-on-exit", "--link2symlink", "--sysvipc", "-L", "-0",
                 "--rootfs=$rootfs", "--cwd=/root",
@@ -360,40 +381,132 @@ class DshService : Service() {
         releaseWakeLock()
     }
 
-    private fun writeWebPatch(rootfs: File, port: Int, token: String) {
-        val yaml = """
-            - insert:
-                - id: mcp-device
-                  name: '@deepseek-ai/dsh-mcp-client'
-                  config:
-                    serverName: device
-                    transport: streamable-http
-                    url: http://127.0.0.1:$port/mcp
-                    headers:
-                      Authorization: Bearer $token
-                    failOnStartupError: false
-                    # Control tools may wait up to 60 s for native confirmation.
-                    toolCallTimeoutMs: 90000
-            # Tool approvals stay enabled while PRoot lacks a usable sandbox.
-            # Keep sandbox mode danger-full-access (set in the launch env) but
-            # restore the ask approval policy for new sessions.
-            - id: approval
-              config:
-                policy: ask
-            - id: permission
-              config:
-                presets:
-                  read-only:
-                    sandbox: read-only
-                    approval: ask
-                  workspace-write:
-                    sandbox: workspace-write
-                    approval: ask
-                  danger-full-access:
-                    sandbox: danger-full-access
-                    approval: ask
-        """.trimIndent() + "\n"
+    private fun writeWebPatch(rootfs: File, port: Int, token: String, sandboxOn: Boolean) {
+        val yaml = buildString {
+            appendLine("- insert:")
+            appendLine("    - id: mcp-device")
+            appendLine("      name: '@deepseek-ai/dsh-mcp-client'")
+            appendLine("      config:")
+            appendLine("        serverName: device")
+            appendLine("        transport: streamable-http")
+            appendLine("        url: http://127.0.0.1:$port/mcp")
+            appendLine("        headers:")
+            appendLine("          Authorization: Bearer $token")
+            appendLine("        failOnStartupError: false")
+            appendLine("        # Control tools may wait up to 60 s for native confirmation.")
+            appendLine("        toolCallTimeoutMs: 90000")
+            appendLine("# Tool approvals stay enabled in both sandboxed and fallback modes.")
+            appendLine("- id: approval")
+            appendLine("  config:")
+            appendLine("    policy: ask")
+            appendLine("# The app's bound workspace is the fallback cwd and policy root.")
+            appendLine("- id: sandbox-policy")
+            appendLine("  config:")
+            appendLine("    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'")
+            appendLine("    workspaceRoot: /root/workspace")
+            appendLine("- id: working-directory")
+            appendLine("  config:")
+            appendLine("    defaultDirectory: /root/workspace")
+            if (sandboxOn) {
+                appendLine("# Landlock grants are built by our runner: the stock profile's")
+                appendLine("# read-only root does not cover PRoot bind mounts or its loader.")
+                appendLine("- id: sandbox")
+                appendLine("  name: '@deepseek-ai/dsh-sandbox-local'")
+                appendLine("  config:")
+                appendLine("    runnerCommand:")
+                appendLine("      - ${SandboxSupport.RUNNER_GUEST_PATH}")
+                appendLine("    runnerFailureSignatures:")
+                appendLine("      - 'dsh-lite-sandbox:'")
+                appendLine("      - 'landlock-run:'")
+            }
+            appendLine("- id: permission")
+            appendLine("  config:")
+            appendLine("    presets:")
+            if (sandboxOn) {
+                appendLine("      read-only:")
+                appendLine("        sandbox: read-only")
+                appendLine("        approval: ask")
+                appendLine("      workspace-write:")
+                appendLine("        sandbox: workspace-write")
+                appendLine("        approval: ask")
+            }
+            // Without Landlock the session picker only offers full access; the
+            // ask policy still keeps tool approval prompts enabled.
+            appendLine("      danger-full-access:")
+            appendLine("        sandbox: danger-full-access")
+            appendLine("        approval: ask")
+        }
         File(rootfs, "etc/dsh-lite/web.patch.yml").writeText(yaml)
+    }
+
+    /**
+     * Generates the runner DSH invokes with its bubblewrap-compatible profile.
+     * It converts that profile to the bundled landlock-run CLI and adds grants
+     * the stock profile lacks under PRoot: the app's nativeLibraryDir (the real
+     * execve target is PROOT_LOADER there), host bind mounts and device nodes.
+     * Unknown profile arguments fail closed.
+     */
+    private fun writeSandboxRunner(rootfs: File) {
+        val abi = RuntimeInstaller.detectAbi()
+        val pkg = if (abi == "arm64-v8a") {
+            "node-addon-system-linux-arm64"
+        } else {
+            "node-addon-system-linux-x64"
+        }
+        val landlock = "/opt/dsh/node_modules/@deepseek-ai/$pkg/bin/landlock-run"
+        val d = "$"
+        val script = """
+            #!/bin/bash
+            # Generated by DSH Lite at engine start. Do not edit in place.
+            LANDLOCK="$landlock"
+            ro=(/ /dev /proc /sys /root/workspace ${SandboxSupport.GUEST_NATIVE_DIR})
+            rw=(/dev/null)
+            [ -e /dev/ptmx ] && rw+=(/dev/ptmx)
+            [ -e /dev/pts ] && rw+=(/dev/pts)
+            [ -d /system ] && ro+=(/system)
+            [ -d /apex ] && ro+=(/apex)
+            while [ "${d}#" -gt 0 ]; do
+              case "${d}1" in
+                --ro-bind) shift 3 ;;
+                --dev) shift 2 ;;
+                --unshare-pid|--die-with-parent) shift ;;
+                --proc) shift 2 ;;
+                --tmpfs)
+                  shift
+                  if [ "${d}#" -gt 0 ] && [ "${d}1" = "/tmp" ]; then rw+=(/tmp); fi
+                  shift
+                  ;;
+                --bind)
+                  shift
+                  shift
+                  if [ "${d}#" -gt 0 ]; then rw+=("${d}1"); shift; fi
+                  ;;
+                --) shift; break ;;
+                *)
+                  echo "dsh-lite-sandbox: unsupported profile argument: ${d}1" >&2
+                  exit 125
+                  ;;
+              esac
+            done
+            if [ "${d}#" -eq 0 ]; then
+              echo "dsh-lite-sandbox: missing command" >&2
+              exit 125
+            fi
+            args=()
+            for p in "${d}{rw[@]}"; do args+=(--rw "${d}p"); done
+            for p in "${d}{ro[@]}"; do
+              skip=0
+              for q in "${d}{rw[@]}"; do
+                if [ "${d}p" = "${d}q" ]; then skip=1; fi
+              done
+              if [ "${d}skip" -eq 0 ]; then args+=(--ro "${d}p"); fi
+            done
+            exec "${d}LANDLOCK" "${d}{args[@]}" -- "${d}@"
+        """.trimIndent() + "\n"
+        val runner = File(rootfs, SandboxSupport.RUNNER_GUEST_PATH.removePrefix("/"))
+        runner.parentFile?.mkdirs()
+        runner.writeText(script)
+        runner.setExecutable(true, false)
     }
 
     private fun pickPort(): Int {

@@ -1,5 +1,25 @@
 # 更新日志
 
+## [0.9.0] - 2026-12-29
+
+> 沙盒隔离：探测并启用 DSH 的 Landlock 文件写入限制，并在 PRoot 下用自定义 runner 适配 `PROOT_LOADER` 与绑定挂载。
+
+### 新增
+- 启动时用内置 `landlock-run --probe`（子进程）探测 Landlock：Android 16+ GKI 内核且系统 seccomp 放行时，新会话默认 `workspace-write`；不支持的内核 / 系统自动回退 `danger-full-access`，审批策略保持 `ask`。探测失败不会影响 App 进程（Android 15 模拟器上探测子进程被 seccomp 以 SIGSYS 结束，exit 159）。
+- `SandboxSupport` / `SandboxProbeOutput`：探测、输出解析与启动模式选择；`dsh.log` 记录 `sandbox: landlock=... detail=... permissionMode=...`，设置页显示“沙盒隔离：可用 / 不可用”。
+- 自定义沙盒 runner `/opt/dsh-lite/bin/sandbox-runner`（每次引擎启动生成）：把 DSH 的 bwrap 兼容 profile（`--ro-bind` / `--dev` / `--proc` / `--tmpfs` / `--bind` 等）转换为内置 `landlock-run` 的 `--ro` / `--rw`，未知参数失败关闭。将 `nativeLibraryDir` 绑定到 guest `/.dsh-lite-native` 并加入 Landlock 授权，解决 PRoot 实际 `execve` 的是 `PROOT_LOADER` 导致的 `exec failed: Permission denied`；额外放行 `/dev`、`/proc`、`/sys`、按存在的 `/system` `/apex` `/dev/ptmx` `/dev/pts`、`/root/workspace`、`/dev/null`、`/tmp`（后者仅在 DSH 传入 `--tmpfs /tmp` 时可写）。
+- web patch 动态化：`sandbox-policy.workspaceRoot` 与 `working-directory.defaultDirectory` 固定为 `/root/workspace`；沙盒可用时权限预设提供 read-only / workspace-write / danger-full-access（均 approval=ask），不可用时只提供 danger-full-access，避免选到必然失败的受限模式。
+- 新增 `SandboxProbeOutputTest`（6 个用例），JVM 单测共 35 个。
+
+### 验证
+- Android 15 x86_64 模拟器：探测子进程被 seccomp 结束（SIGSYS，exit 159），App 正常存活并自动回退 `danger-full-access`；设置页显示“沙盒隔离：不可用”。引擎和 MCP 正常启动。
+- WSL（内核 6.18，Landlock 可用）用真实 rootfs + PRoot + 显式 loader 授权验证 runner：`workspace-write` 下工作区写入成功，工作区外与 `/root/.dsh` 写入被拒，`/proc`、`/dev/urandom` 可读，沙盒内 Node crypto 可运行；`read-only` 下工作区与 `/tmp` 写入被拒、工作区可读；未授权 loader 时复现 `exec failed: Permission denied`，加入 loader 授权后通过。
+- 用户 vivo OriginOS 7 真机沙盒效果待验证（取决于内核 Landlock 与系统 seccomp）。
+
+### 已知限制
+- 沙盒只限制文件写入（DSH 的 bash 与文件工具），不提供网络、PID、挂载或进程可见性隔离；PRoot 下不使用 bwrap。
+- 旧会话的权限选择不自动改写；如旧会话停留在旧预设，请在会话权限选择器切换一次或新建会话。沙盒开启时 bash 不能读取 `/root/.dsh`（含凭据 / 会话）；DSH 自身的文件读取工具仍可读。
+
 ## [0.8.2] - 2026-12-29
 
 ### 修复
