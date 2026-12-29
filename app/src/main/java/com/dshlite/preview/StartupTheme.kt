@@ -19,12 +19,20 @@ object StartupTheme {
 
     fun isDark(context: Context): Boolean {
         return try {
-            val rootfs = RuntimeInstaller.rootfsDir(context)
-            val profilePatch = File(rootfs, "root/.dsh/profiles/web/cordis.patch.yml")
-            val homePatch = File(rootfs, "root/.dsh/cordis.patch.yml")
             var preference: String? = null
-            parsePreference(profilePatch)?.let { preference = it }
-            parsePreference(homePatch)?.let { preference = it }
+            fun readBase(base: File) {
+                parsePreference(File(base, "profiles/web/cordis.patch.yml"))?.let { preference = it }
+                parsePreference(File(base, "cordis.patch.yml"))?.let { preference = it }
+            }
+            val userBase = UserData.dshDir(context)
+            val userHasPatch = File(userBase, "profiles/web/cordis.patch.yml").isFile ||
+                File(userBase, "cordis.patch.yml").isFile
+            if (userHasPatch) {
+                readBase(userBase)
+            } else {
+                // Pre-migration / legacy location inside the runtime rootfs.
+                readBase(File(RuntimeInstaller.rootfsDir(context), "root/.dsh"))
+            }
             when (preference) {
                 "dark" -> true
                 "light" -> false

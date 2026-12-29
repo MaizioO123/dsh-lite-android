@@ -230,7 +230,8 @@ class SettingsActivity : Activity() {
                 append("Node：").append(json.optString("nodeVersion", "?")).append('\n')
                 append("Ubuntu：").append(json.optString("ubuntuVersion", "?")).append('\n')
                 append("PRoot：").append(json.optString("prootVersion", "?")).append('\n')
-                append("ABI：").append(json.optString("abi", "?"))
+                append("ABI：").append(json.optString("abi", "?")).append('\n')
+                append("用户数据：userdata/（dsh + workspace，独立于运行时）")
             }
         } catch (_: Exception) {
             "运行时信息读取失败"
@@ -319,7 +320,7 @@ class SettingsActivity : Activity() {
         if (rebuilding) return
         AlertDialog.Builder(this)
             .setTitle("重建运行时")
-            .setMessage("将重新解压内置运行时（约 1.3 GB），期间会停止 DSH 引擎。\n\nDSH 的会话、设置、登录凭据和 /root/workspace 会保留；运行时会重新解压。\n\n继续吗？")
+            .setMessage("将重新解压内置运行时（约 1.3 GB），期间会停止 DSH 引擎。\n\nDSH 的会话、设置、登录凭据和 /root/workspace 保存在独立的用户数据目录中，重建运行时不会动它们。\n\n继续吗？")
             .setPositiveButton("重建") { _, _ -> beginRebuild() }
             .setNegativeButton("取消", null)
             .show()
@@ -349,62 +350,23 @@ class SettingsActivity : Activity() {
         EngineState.phase = "installing"
         EngineState.status = "正在重建运行时…"
         Thread({
-            val rootfs = RuntimeInstaller.rootfsDir(this)
-            val backupDir = File(filesDir, "rebuild-backup")
-            val backupDsh = File(backupDir, "dsh")
-            val backupWorkspace = File(backupDir, "workspace")
-            val dshDir = File(rootfs, "root/.dsh")
-            val workspaceDir = File(rootfs, "root/workspace")
             try {
-                if (backupDir.exists()) backupDir.deleteRecursively()
-                backupDir.mkdirs()
-                if (dshDir.exists() && !dshDir.renameTo(backupDsh)) {
-                    throw IllegalStateException("备份 DSH 用户数据失败")
-                }
-                if (workspaceDir.exists() && !workspaceDir.renameTo(backupWorkspace)) {
-                    throw IllegalStateException("备份 workspace 失败")
-                }
-                File(rootfs, ".complete").delete()
-                RuntimeInstaller.extractIfNeeded(this) { count ->
+                // Safety net for upgrades from the old layout: move user data out
+                // of the runtime rootfs before replacing it.
+                UserData.ensureMigrated(this)
+                RuntimeInstaller.extractIfNeeded(this, { count ->
                     EngineState.status = "正在重建运行时… 已处理 $count 个文件"
-                }
-                val newDsh = File(rootfs, "root/.dsh")
-                val newWorkspace = File(rootfs, "root/workspace")
-                if (newDsh.exists()) newDsh.deleteRecursively()
-                if (newWorkspace.exists()) newWorkspace.deleteRecursively()
-                if (backupDsh.exists() && !backupDsh.renameTo(newDsh)) {
-                    throw IllegalStateException("恢复 DSH 用户数据失败")
-                }
-                if (backupWorkspace.exists() && !backupWorkspace.renameTo(newWorkspace)) {
-                    throw IllegalStateException("恢复 workspace 失败")
-                }
-                newDsh.mkdirs()
-                newWorkspace.mkdirs()
-                backupDir.deleteRecursively()
+                }, force = true)
+                UserData.ensureMigrated(this)
                 EngineState.phase = "stopped"
                 EngineState.status = "运行时已重建"
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread
                     rebuilding = false
-                    Toast.makeText(this, "运行时已重建，正在启动引擎…", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "运行时已重建，用户数据保留，正在启动引擎…", Toast.LENGTH_SHORT).show()
                     sendAction(DshService.ACTION_START)
                 }
             } catch (e: Throwable) {
-                runCatching {
-                    val root = RuntimeInstaller.rootfsDir(this)
-                    if (root.isDirectory) {
-                        val targetDsh = File(root, "root/.dsh")
-                        val targetWorkspace = File(root, "root/workspace")
-                        if (backupDsh.exists()) {
-                            if (targetDsh.exists()) targetDsh.deleteRecursively()
-                            backupDsh.renameTo(targetDsh)
-                        }
-                        if (backupWorkspace.exists()) {
-                            if (targetWorkspace.exists()) targetWorkspace.deleteRecursively()
-                            backupWorkspace.renameTo(targetWorkspace)
-                        }
-                    }
-                }
                 EngineState.phase = "error"
                 EngineState.error = "重建运行时失败: ${e.message}"
                 runOnUiThread {

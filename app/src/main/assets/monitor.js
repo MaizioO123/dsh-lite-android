@@ -20,5 +20,17 @@
     document.addEventListener('pointerdown', remember, true);
     document.addEventListener('focusin', remember, true);
   }
+  // Remember the suggested filename for <a download="..."> clicks so the
+  // native download handler can offer it in the "Save as" picker.
+  if (!window.__dshLiteDownloadHook) {
+    window.__dshLiteDownloadHook = true;
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      var a = t && t.closest ? t.closest('a[href]') : null;
+      if (a && a.hasAttribute('download')) {
+        window.__dshLiteDownloadName = a.getAttribute('download') || '';
+      }
+    }, true);
+  }
   return 'session monitor ready';
 })()

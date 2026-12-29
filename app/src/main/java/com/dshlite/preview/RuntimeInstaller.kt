@@ -51,15 +51,24 @@ object RuntimeInstaller {
         }
     }
 
-    fun extractIfNeeded(context: Context, onEntries: (Int) -> Unit) {
+    fun extractIfNeeded(context: Context, onEntries: (Int) -> Unit, force: Boolean = false) {
         val abi = detectAbi()
         val sha = manifestSha(context)
         log(context, "extract start abi=$abi sha=${sha.take(12)}")
         val runtimeDir = File(context.filesDir, "runtime")
         runtimeDir.mkdirs()
         val target = rootfsDir(context)
+        val backup = File(runtimeDir, "rootfs.old")
+        // Recover a switch that was interrupted between the two renames.
+        if (!target.isDirectory && backup.isDirectory) {
+            runCatching { backup.renameTo(target) }
+        }
         val oldMarker = File(target, ".complete")
-        if (target.isDirectory && oldMarker.isFile && oldMarker.readText().trim() == sha) return
+        val ready = target.isDirectory && oldMarker.isFile && oldMarker.readText().trim() == sha
+        if (ready) {
+            if (backup.exists()) runCatching { backup.deleteRecursively() }
+            if (!force) return
+        }
 
         val tmp = File(runtimeDir, "rootfs.tmp")
         if (tmp.exists()) tmp.deleteRecursively()
@@ -126,8 +135,20 @@ object RuntimeInstaller {
         File(tmp, ".complete").writeText(sha)
         log(context, "extracted entries=$count, finalizing")
         onEntries(count)
-        if (target.exists()) target.deleteRecursively()
-        if (!tmp.renameTo(target)) throw IllegalStateException("无法完成运行时目录切换")
+        // Atomic-ish switch: keep the old runtime until the new one is fully
+        // extracted, then swap by rename. A crash between renames is recovered
+        // at the start of the next extraction attempt.
+        if (backup.exists()) backup.deleteRecursively()
+        if (target.exists()) {
+            if (!target.renameTo(backup)) {
+                throw IllegalStateException("无法备份旧运行时，未切换")
+            }
+        }
+        if (!tmp.renameTo(target)) {
+            runCatching { if (backup.exists() && !target.exists()) backup.renameTo(target) }
+            throw IllegalStateException("无法完成运行时目录切换，已恢复旧运行时")
+        }
+        runCatching { backup.deleteRecursively() }
         log(context, "finalized")
     }
 }

@@ -1,5 +1,24 @@
 # 更新日志
 
+## [0.6.0] - 2026-12-29
+
+> 运行时与用户数据分离、可靠切换；WebView 文件上传与下载选择器。
+
+### 变更
+- 用户数据移出运行时：`files/userdata/dsh` 绑定到 `/root/.dsh`，`files/userdata/workspace` 绑定到 `/root/workspace`；运行时保留在 `files/runtime/rootfs`。
+- 升级首次启动自动迁移旧 `rootfs/root/.dsh` 与 `rootfs/root/workspace`：优先同盘 rename，失败则复制后再切换；只在用户数据目录为空时迁移，不覆盖已有数据；迁移失败会阻止替换运行时。
+- 运行时重建/升级：先完整解压到 `rootfs.tmp` 并写入 `.complete`，再 rename 原子切换；旧运行时保留为 `rootfs.old` 直到切换成功，失败回滚，中断后下次可恢复。重建运行时不再备份/恢复用户数据。
+- 设置页显示用户数据位置；重建确认文案更新为“只替换运行时，用户数据独立保留”。
+- 启动页外观优先读取 `userdata/dsh` 中的 `ui-theme.preference`，兼容升级前后的旧路径。
+- WebView 文件上传：支持 `<input type=file>`，系统文件选择器、accept MIME/扩展名、多选；取消回调 null，销毁时释放回调。
+- WebView 文件下载：系统“另存为”（SAF）选择器，无需存储权限；支持 HTTP(S)（Cookie、User-Agent、Content-Disposition）、Blob（≤50 MB，JS 捕获文件名）、Data URL、content URI；失败删除未完成文件并提示，防止重复发起。
+- `monitor.js` 记录 `<a download>` 的下载文件名，供保存对话框预填。
+
+### 验证
+- Android 15 x86_64 模拟器：从 0.5.0 覆盖安装 0.6.0 后，旧 `.dsh`（凭据、dark 主题配置、测试标记）与 `workspace/rebuild-test.txt` 自动迁移到 `files/userdata/`，旧 rootfs 位置变为空占位目录；引擎正常就绪，WebView 仍为深色主题。
+- 重建运行时：rootfs 全新解压，`files/userdata` 内凭据、主题配置、测试标记与 workspace 文件保持不变，引擎重新就绪；设置页显示 `用户数据：userdata/`。
+- WebView 测试页（adb reverse 本地 HTTP）：上传 `hello.txt` 后页面回显 `hello.txt (59 bytes)`；HTTP 下载按 Content-Disposition 保存为 `from-header.txt`；Blob 下载保存为 `blob-test.txt`（中文内容正确）；Data URL 下载保存为 `data-test.txt`；均经系统“另存为”选择器确认。
+
 ## [0.5.0] - 2026-12-29
 
 > 新增 5 个需运行时权限的只读工具：联系人、日历、定位、短信、通话记录。

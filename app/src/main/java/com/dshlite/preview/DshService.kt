@@ -84,6 +84,10 @@ class DshService : Service() {
             val rootfs = RuntimeInstaller.rootfsDir(this)
             if (!RuntimeInstaller.isReady(this)) throw IllegalStateException("运行时尚未准备完成")
             appendLog(logFile, "==== launch ====")
+            UserData.ensureMigrated(this)
+            val dshData = UserData.dshDir(this)
+            val workspaceData = UserData.workspaceDir(this)
+            appendLog(logFile, "userdata: ${UserData.rootDir(this).absolutePath}")
             writeResolvConf(rootfs)
             val mcp = DeviceInfoMcpServer(this) { message -> appendLog(logFile, "mcp: $message") }.start()
             mcpServer = mcp
@@ -131,6 +135,8 @@ class DshService : Service() {
                 "-b", "${rootfs.absolutePath}/var/lib/dsh-lite/shm:/dev/shm",
                 "-b", "/system",
                 "-b", "/apex",
+                "-b", "${dshData.absolutePath}:/root/.dsh",
+                "-b", "${workspaceData.absolutePath}:/root/workspace",
                 "/usr/bin/env", "-i",
             )
             argv.addAll(guestEnv)
