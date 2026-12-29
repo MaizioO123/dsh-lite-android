@@ -170,7 +170,7 @@ bash runtime/install-assets.sh
 - 联系人必须关键词；短信/通话/日历限制天数条数；定位仅前台单次；通知/相册/共享文件等只读与范围限制见上表。
 - 运行时约 1.3 GB，首次启动需要约 2 GB 可用空间，APK 约 190 MB。
 - V2 操控已在用户 arm64 真机（vivo OriginOS 7）验证正常；用户反馈无障碍“启用马上变未启用、退出后实际又启用”。0.8.2 加入全/短格式兼容，并改为同时参考 `AccessibilityManager` 已启用列表与实际连接状态；用户在 0.8.2 后确认“现在可以了”，但**当时归因于“短格式误判”证据不足**：后续对照 vivo 的 DSH Go 问题（#1451 Android 16、#1329 Android 15），系统保存的是完整格式；真正修复原因更可能是旧的“只读设置列表”逻辑误报（或系统时序），仍需用户提供无障碍诊断原文确认。短格式兼容保留为防御性处理。
-- 沙盒隔离：0.9.0 实现 Landlock 探测 + 自定义 PRoot runner；在 WSL（内核 6.18，Landlock 可用）用真实 rootfs + PRoot + 显式 loader 授权验证：workspace-write 下工作区写入成功，工作区外与 `/root/.dsh` 写入被拒，`/proc`、`/dev/urandom` 可读，Node crypto 可运行；read-only 下工作区与 `/tmp` 写入被拒、工作区可读；未授权 loader 时复现 `exec failed: Permission denied`，加入后通过。Android 15 模拟器只验证了探测失败（SIGSYS exit 159）→ 自动回退 `danger-full-access`，App 未崩溃；Android 16 真机效果待用户验证。
+- 沙盒隔离：0.9.0 实现 Landlock 探测 + 自定义 PRoot runner；在 WSL（内核 6.18，Landlock 可用）用真实 rootfs + PRoot + 显式 loader 授权验证：workspace-write 下工作区写入成功，工作区外与 `/root/.dsh` 写入被拒，`/proc`、`/dev/urandom` 可读，Node crypto 可运行；read-only 下工作区与 `/tmp` 写入被拒、工作区可读；未授权 loader 时复现 `exec failed: Permission denied`，加入后通过。Android 15 模拟器只验证了探测失败（SIGSYS exit 159）→ 自动回退 `danger-full-access`，App 未崩溃；**2026-12-29 用户 vivo 真机 dsh.log 显示 `sandbox: landlock=available (landlock: fully enforced); permissionMode=workspace-write`，沙盒探测与默认启动模式已在真机生效**；实际 bash 写入隔离与文件工具测试待补证。
 - 无障碍自动恢复：0.9.1 在 Android 15 x86_64 模拟器实测——先 `pm grant WRITE_SECURE_SETTINGS` 并在设置页开启自动恢复；`am force-stop` 后系统把 `enabled_accessibility_services` 清成 null、`accessibility_enabled=0`；重新打开 DSH Lite 后 keeper 写回 `com.dshlite.preview/com.dshlite.preview.DshAccessibilityService`、置 `accessibility_enabled=1`，`dumpsys accessibility` 显示服务已绑定，`accessibility.log` 有 `keeper: re-added ...`。撤销权限后设置页显示“已开启但缺少系统设置权限”，授权弹窗显示 ADB 命令和 Shizuku 未运行提示，App 不崩溃。**Shizuku 一键授予的真机流程未实测**（编译打包通过；需设备已启动 Shizuku）。对照 DSH Go 源码：其 `A11yKeeper` 同样依赖 `WRITE_SECURE_SETTINGS`（Shizuku / 自连 ADB / root 授予）且仅在其手机操控总开关开启时自动写回/重绑；0.9.1 因手机操控总开关按设计不持久化，改用独立默认关闭的持久偏好作为同意开关。
 - 不包含 Shizuku / ADB。
 
@@ -179,7 +179,7 @@ bash runtime/install-assets.sh
 - **真机验证**：0.8.2 已由用户在 vivo OriginOS 7 确认无障碍正常；如之后偶发被系统关闭，仍可收集“无障碍诊断”文本与 `accessibility.log` 判断是否为厂商后台策略。其他新功能（权限授权、userdata 迁移与重建、上传下载、保活/自动重启）按需回归。
 - **V2 安全深化**：更多敏感应用/关键词规则、每个应用的策略、审计导出、操作确认的更多选项；按真机反馈调整。
 - **Shizuku / ADB**（可选增强）：需用户明确授权并纳入统一审计/确认。
-- **沙盒真机验证**：在用户 vivo Android 16 真机上确认设置页显示“可用”、`workspace-write` 会话可写工作区、写到工作区外被拒；如探测“不可用”，确认是本机内核 / seccomp 限制还是需要其他方案（PRoot 自定义挂载 / 其它后端）。
+- **沙盒真机验证**：用户 vivo 真机日志已确认 Landlock 可用且启动模式为 `workspace-write`；继续验证会话内 bash 写工作区成功、写到工作区外 / `/root/.dsh` 被拒，以及文件工具围栏和旧会话权限切换。
 - **自动恢复真机验证**：在 vivo 上先通过 Shizuku 或 ADB 授予 `WRITE_SECURE_SETTINGS`，开启“自动恢复无障碍”，再强制停止 App / 重新打开验证；如 Shizuku 一键授权失败，检查 Shizuku 是否运行、是否允许本应用、UserService 是否被系统限制（可先用 ADB 命令）。如厂商策略阻止写回，保留该开关默认关闭并说明。
 - **运行时独立更新**：不随 App 升级也能更新 DSH；工作区导入导出。
 - **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
