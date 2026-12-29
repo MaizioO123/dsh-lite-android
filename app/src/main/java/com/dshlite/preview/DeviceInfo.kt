@@ -4,6 +4,9 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
@@ -11,6 +14,8 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
+import android.view.Display
+import java.io.File
 import java.util.Locale
 import java.util.TimeZone
 
@@ -26,6 +31,24 @@ object DeviceInfo {
         lines += "Android 版本: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
         lines += "支持的 ABI: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
         lines += "屏幕: ${dm.widthPixels}x${dm.heightPixels}, 密度 ${dm.densityDpi} dpi, 方向 ${if (res.configuration.orientation == 1) "竖屏" else "横屏"}"
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+        val refreshRate = display?.mode?.refreshRate
+        if (refreshRate != null && refreshRate > 0f) {
+            lines += "屏幕刷新率: ${String.format(Locale.US, "%.1f", refreshRate)} Hz"
+        }
+        lines += "CPU 核心数: ${Runtime.getRuntime().availableProcessors()}"
+        cpuModel()?.let { lines += "CPU 型号: $it" }
+        System.getProperty("os.version")?.takeIf { it.isNotBlank() }?.let { lines += "内核版本: $it" }
+        val sensors = context.getSystemService(SensorManager::class.java)?.getSensorList(Sensor.TYPE_ALL)
+        if (!sensors.isNullOrEmpty()) {
+            val names = sensors.mapNotNull { it.name }.distinct()
+            lines += "传感器: 共 ${names.size} 个" +
+                if (names.isNotEmpty()) {
+                    "（${names.take(12).joinToString("、")}${if (names.size > 12) " 等" else ""}）"
+                } else {
+                    ""
+                }
+        }
 
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         if (battery != null) {
@@ -78,6 +101,25 @@ object DeviceInfo {
     }
 
     private fun gb(bytes: Long): String = String.format(Locale.US, "%.2f GB", bytes / 1024.0 / 1024.0 / 1024.0)
+
+    private fun cpuModel(): String? {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val soc = Build.SOC_MODEL
+            if (!soc.isNullOrBlank() && soc != Build.UNKNOWN) return soc
+        }
+        return try {
+            File("/proc/cpuinfo").readLines().firstNotNullOfOrNull { line ->
+                val l = line.trim()
+                if (l.startsWith("Hardware") || l.startsWith("model name")) {
+                    l.substringAfter(':').trim().ifEmpty { null }
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun appVersion(context: Context): String {
         return try {

@@ -1,5 +1,21 @@
 # 更新日志
 
+## [0.4.0] - 2026-12-29
+
+> 新增多工具只读设备信息与数据权限框架：通知、应用列表、使用统计、相册、剪贴板、共享文件。
+
+### 新增
+- MCP 服务支持多工具：新增 `installed_apps`、`notifications`、`usage_stats`、`clipboard`、`shared_files`、`photos`、`system_info_permissions`，并扩展 `device_info`（CPU 核心数/型号、内核版本、屏幕刷新率、传感器列表）。
+- 权限框架：默认全部关闭；每次工具调用实时检查授权，未授权时返回 `isError` 与明确指引，不返回任何数据；同一项 10 分钟内最多发一条本地提醒通知，点击通知直达设置页对应项。
+- 设置页“数据权限”区：实时显示状态；授权前先弹说明；运行时权限走系统弹窗，通知监听 / 使用情况访问跳转系统页面，共享文件用 SAF 选目录并持久授权；支持清除目录授权、打开应用设置撤销。
+- 新增“应用通知（授权提醒）”项：解决 Android 13+ 应用通知未授权导致提醒通知发不出的问题。
+- 相册权限按 targetSdk 28 使用 `READ_EXTERNAL_STORAGE`；相册工具只返回图片元数据；共享文件通过 SAF 只读访问，支持列目录与读取 ≤2 MB 文本并拒绝路径穿越；通知仅内存保留最近 50 条。
+
+### 验证
+- Android 15 x86_64 模拟器：8 个工具均可列出；`installed_apps`、`device_info`、`notifications`（adb 发布测试通知）、`usage_stats`、`photos`（push 测试图片并扫描）、`clipboard`（App 前台读取日志复制内容）、`shared_files`（SAF 选择 `Download/dsh-lite-test`，列出、读取中文文本、拒绝 PNG 与 `..` 路径）均正常。
+- 未授权的 `notifications` / `usage_stats` / `photos` / `shared_files` 均返回 `isError=true` 且无数据；本地提醒通知正常弹出，点开后跳转到设置页。
+- 相册运行时权限：设置页说明弹窗 → 系统授权弹窗 → 允许 → 工具可读。
+
 ## [0.3.0] - 2026-12-29
 
 > 新增极简设置与运维页；恢复工具审批（沙箱仍暂缓）。

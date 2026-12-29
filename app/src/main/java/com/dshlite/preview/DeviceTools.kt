@@ -1,0 +1,139 @@
+package com.dshlite.preview
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+class DeviceTool(
+    val name: String,
+    val description: String,
+    val inputSchema: JSONObject,
+    val handler: (JSONObject) -> String,
+) {
+    fun descriptor(): JSONObject = JSONObject()
+        .put("name", name)
+        .put("description", description)
+        .put("inputSchema", inputSchema)
+}
+
+/** Registry of all read-only device tools exposed over MCP. */
+object DeviceTools {
+    fun all(context: Context): List<DeviceTool> {
+        val noArgs = schema(JSONObject())
+        return listOf(
+            DeviceTool(
+                "device_info",
+                "读取这台 Android 设备的基础系统信息（品牌型号、Android 版本、CPU、内核、屏幕刷新率、电量、存储、内存、网络、传感器、时间与亮屏状态等），仅只读，无需额外授权。",
+                noArgs,
+            ) { DeviceInfo.collect(context) },
+
+            DeviceTool(
+                "installed_apps",
+                "列出本机已安装的应用（名称、包名、版本号、是否系统应用）。仅只读，无需额外授权。默认只列出用户应用；可设置 include_system=true 包含系统应用，query 按名称或包名过滤，limit 默认 50、最大 200。",
+                schema(
+                    JSONObject()
+                        .put("query", prop("string", "按应用名称或包名过滤的关键词"))
+                        .put("include_system", prop("boolean", "是否包含系统应用，默认 false"))
+                        .put("limit", prop("integer", "最多返回条数，默认 50，最大 200")),
+                ),
+            ) { args -> InstalledApps.query(context, args) },
+
+            DeviceTool(
+                "notifications",
+                "读取最近收到的新通知（应用、标题、正文、时间）。只读。需要用户在 DSH Lite → 设置 → 数据权限 中开启“通知监听”，未授权时工具会报错；只能看到开启之后收到的通知，内存中最多保留最近 50 条，重启后清空。可用 package 指定包名，limit 默认 20、最大 50。",
+                schema(
+                    JSONObject()
+                        .put("package", prop("string", "可选：只返回该包名的通知"))
+                        .put("limit", prop("integer", "最多返回条数，默认 20，最大 50")),
+                ),
+            ) { args ->
+                DataPermissions.require(context, DataPermissions.KEY_NOTIFICATIONS)
+                NotificationStore.query(context, args)
+            },
+
+            DeviceTool(
+                "usage_stats",
+                "读取各应用最近的前台使用时长统计（只读、近似值）。需要用户开启“使用情况统计”（系统“使用情况访问”权限），未授权时工具会报错。hours 默认 24、范围 1–168；limit 默认 15、最大 50。",
+                schema(
+                    JSONObject()
+                        .put("hours", prop("integer", "统计最近多少小时，默认 24，范围 1–168"))
+                        .put("limit", prop("integer", "最多显示多少个应用，默认 15，最大 50")),
+                ),
+            ) { args ->
+                DataPermissions.require(context, DataPermissions.KEY_USAGE)
+                UsageStatsReader.query(context, args)
+            },
+
+            DeviceTool(
+                "clipboard",
+                "读取剪贴板当前文本（只读）。无需额外授权，但 Android 10+ 仅在 App 处于前台时可读，后台或失败时会报错。max_chars 默认 20000、范围 1000–100000。",
+                schema(
+                    JSONObject()
+                        .put("max_chars", prop("integer", "最多返回字符数，默认 20000")),
+                ),
+            ) { args -> ClipboardReader.query(context, args) },
+
+            DeviceTool(
+                "shared_files",
+                "只读访问用户通过系统文件选择器指定的一个文件夹（需要用户选择目录授权；未授权或未选择时报错）。action=list 列出目录（参数 path、query、limit 默认 100、最大 200）；action=read 读取文本文件内容（参数 path、max_chars 默认 20000、最大 100000，仅支持 2MB 以内的文本文件）。不能写入、删除或修改任何文件。",
+                schema(
+                    JSONObject()
+                        .put("action", prop("string", "list（列出目录，默认）或 read（读取文本文件）"))
+                        .put("path", prop("string", "相对所选目录的路径，例如 notes/todo.md"))
+                        .put("query", prop("string", "list 时按文件名过滤的关键词"))
+                        .put("limit", prop("integer", "list 最多返回条数，默认 100，最大 200"))
+                        .put("max_chars", prop("integer", "read 最多返回字符数，默认 20000，最大 100000")),
+                ),
+            ) { args -> SharedFiles.query(context, args) },
+
+            DeviceTool(
+                "photos",
+                "列出相册中最近图片的元数据（文件名、拍摄时间、分辨率、大小、MIME；不返回图片内容）。只读。需要用户授权“相册（图片）”，未授权时报错。days 默认 30、范围 1–365；limit 默认 20、最大 100；query 可按文件名过滤。",
+                schema(
+                    JSONObject()
+                        .put("days", prop("integer", "最近多少天，默认 30，范围 1–365"))
+                        .put("limit", prop("integer", "最多返回多少张，默认 20，最大 100"))
+                        .put("query", prop("string", "按文件名过滤的关键词")),
+                ),
+            ) { args ->
+                DataPermissions.require(context, DataPermissions.KEY_PHOTOS)
+                PhotosReader.query(context, args)
+            },
+
+            DeviceTool(
+                "system_info_permissions",
+                "查看各项数据权限当前的授权状态，以及对应工具能读取什么。用于判断为什么某个工具报未授权；不会修改任何权限。",
+                noArgs,
+            ) { permissionStatus(context) },
+        )
+    }
+
+    private fun permissionStatus(context: Context): String = buildString {
+        append("数据权限状态（每次工具调用都会实时检查；未授权不会返回任何数据）：\n")
+        for (item in DataPermissions.items) {
+            if (item.key == DataPermissions.KEY_APP_NOTIFICATIONS) continue
+            val granted = DataPermissions.isGranted(context, item.key)
+            val status = when {
+                item.key == DataPermissions.KEY_CLIPBOARD -> "无需授权（仅前台可读）"
+                item.key == DataPermissions.KEY_SHARED_FILES ->
+                    if (granted) "已选择目录" else "未选择目录（未授权）"
+                granted -> "已授权"
+                else -> "未授权"
+            }
+            append("- ${item.label} [${item.key}]：$status — ${item.what}\n")
+        }
+        append("\n如需授权，请让用户打开「DSH Lite → 设置 → 数据权限」操作；模型无法自行授予权限。")
+    }
+
+    private fun prop(type: String, description: String): JSONObject =
+        JSONObject().put("type", type).put("description", description)
+
+    private fun schema(properties: JSONObject, required: List<String> = emptyList()): JSONObject =
+        JSONObject()
+            .put("type", "object")
+            .put("properties", properties)
+            .put("additionalProperties", false)
+            .apply {
+                if (required.isNotEmpty()) put("required", JSONArray(required))
+            }
+}

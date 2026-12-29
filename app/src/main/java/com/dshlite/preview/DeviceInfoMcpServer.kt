@@ -3,6 +3,7 @@ package com.dshlite.preview
 import android.content.Context
 import android.util.Base64
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -13,10 +14,12 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Tiny MCP server over Streamable HTTP on 127.0.0.1.
- * It exposes exactly one read-only tool: device_info.
+ * It exposes only read-only device tools; each checks its own permission
+ * on every call and never returns data the user has not authorized.
  */
 class DeviceInfoMcpServer(
     private val context: Context,
@@ -27,6 +30,10 @@ class DeviceInfoMcpServer(
     val token: String = newToken()
     @Volatile var port: Int = 0
         private set
+    private val tools: List<DeviceTool> = DeviceTools.all(context)
+    private val workers = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "device-mcp-worker").apply { isDaemon = true }
+    }
 
     fun start(): DeviceInfoMcpServer {
         val ss = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -39,12 +46,14 @@ class DeviceInfoMcpServer(
                 } catch (_: Exception) {
                     break
                 }
-                try {
-                    handle(socket)
-                } catch (e: Exception) {
-                    Log.w(TAG, "mcp request failed: ${e.message}")
-                } finally {
-                    runCatching { socket.close() }
+                workers.execute {
+                    try {
+                        handle(socket)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "mcp request failed: ${e.message ?: e.javaClass.simpleName}")
+                    } finally {
+                        runCatching { socket.close() }
+                    }
                 }
             }
         }, "device-mcp").apply {
@@ -56,6 +65,7 @@ class DeviceInfoMcpServer(
 
     fun stop() {
         runCatching { serverSocket?.close() }
+        runCatching { workers.shutdownNow() }
         serverSocket = null
     }
 
@@ -128,17 +138,33 @@ class DeviceInfoMcpServer(
                 "initialize" -> JSONObject()
                     .put("protocolVersion", request.optJSONObject("params")?.optString("protocolVersion").orEmpty().ifEmpty { "2025-03-26" })
                     .put("capabilities", JSONObject().put("tools", JSONObject().put("listChanged", false)))
-                    .put("serverInfo", JSONObject().put("name", "dsh-lite-device").put("version", "0.1.0"))
-                    .put("instructions", "只读的基础 Android 设备信息工具。")
+                    .put("serverInfo", JSONObject().put("name", "dsh-lite-device").put("version", appVersion()))
+                    .put("instructions", "只读的 Android 设备信息与数据工具。读取需要用户授权的数据前会检查授权；未授权时工具返回 isError 并说明如何让用户在 DSH Lite 设置页授权。")
                 "ping" -> JSONObject()
-                "tools/list" -> JSONObject().put("tools", org.json.JSONArray().put(deviceInfoTool()))
+                "tools/list" -> JSONObject().put("tools", JSONArray().apply {
+                    tools.forEach { put(it.descriptor()) }
+                })
                 "tools/call" -> {
-                    val name = request.optJSONObject("params")?.optString("name").orEmpty()
-                    if (name != "device_info") throw IllegalArgumentException("Unknown tool: $name")
-                    val text = DeviceInfo.collect(context)
-                    JSONObject()
-                        .put("content", org.json.JSONArray().put(JSONObject().put("type", "text").put("text", text)))
-                        .put("isError", false)
+                    val params = request.optJSONObject("params")
+                    val name = params?.optString("name").orEmpty()
+                    val args = params?.optJSONObject("arguments") ?: JSONObject()
+                    val tool = tools.firstOrNull { it.name == name }
+                    if (tool == null) {
+                        toolResult("未知工具：$name", true)
+                    } else {
+                        try {
+                            toolResult(tool.handler(args), false)
+                        } catch (e: PermissionRequiredException) {
+                            DataPermissions.notifyIfNeeded(context, e.key)
+                            log("POST tools/call $name -> permission required: ${e.key}")
+                            toolResult(e.message ?: DataPermissions.deniedMessage(context, e.key), true)
+                        } catch (e: ToolFailureException) {
+                            toolResult(e.message ?: "读取失败", true)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "tool $name failed", e)
+                            toolResult("工具执行失败：${e.message ?: e.javaClass.simpleName}", true)
+                        }
+                    }
                 }
                 else -> throw IllegalArgumentException("Method not found: $methodName")
             }
@@ -151,10 +177,15 @@ class DeviceInfoMcpServer(
         respond(output, 200, "OK", response.toString())
     }
 
-    private fun deviceInfoTool(): JSONObject = JSONObject()
-        .put("name", "device_info")
-        .put("description", "读取这台 Android 设备的基础系统信息（品牌型号、Android 版本、屏幕、电量、存储、内存、网络、时间与亮屏状态等），仅只读。")
-        .put("inputSchema", JSONObject().put("type", "object").put("properties", JSONObject()).put("additionalProperties", false))
+    private fun toolResult(text: String, isError: Boolean): JSONObject = JSONObject()
+        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+        .put("isError", isError)
+
+    private fun appVersion(): String = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+    } catch (_: Exception) {
+        "?"
+    }
 
     private fun respond(output: BufferedOutputStream, code: Int, reason: String, json: String?) {
         val data = json?.toByteArray(Charsets.UTF_8)

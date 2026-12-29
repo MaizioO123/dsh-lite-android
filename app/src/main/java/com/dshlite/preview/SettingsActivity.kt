@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
@@ -36,6 +37,9 @@ class SettingsActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var versionText: TextView
     private lateinit var batteryText: TextView
+    private lateinit var scrollView: ScrollView
+    private val permissionButtons = LinkedHashMap<String, Button>()
+    private var pendingRuntimePermission: String? = null
     private var rebuilding = false
     private var waitingForRestart = false
     private val handler = Handler(Looper.getMainLooper())
@@ -53,6 +57,7 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         applyWindowTheme()
         buildUi()
+        focusPermissionFromIntent(intent)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -77,6 +82,7 @@ class SettingsActivity : Activity() {
         val sub = if (darkTheme) DARK_SUBTEXT else LIGHT_SUBTEXT
 
         val root = ScrollView(this).apply { setBackgroundColor(bg) }
+        scrollView = root
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(28), dp(24), dp(32))
@@ -171,6 +177,36 @@ class SettingsActivity : Activity() {
         column.addView(batteryButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        val permissionTitle = TextView(this).apply {
+            text = "数据权限"
+            textSize = 18f
+            setTextColor(fg)
+            setPadding(0, dp(26), 0, 0)
+        }
+        column.addView(permissionTitle)
+        val permissionNote = TextView(this).apply {
+            text = "默认全部关闭；未授权时工具不会返回任何数据。每次调用都会重新检查授权，撤销后立即失效。通过工具读取的数据会随对话发送给模型提供方。"
+            textSize = 12f
+            setTextColor(sub)
+            setLineSpacing(0f, 1.25f)
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        column.addView(permissionNote)
+        for (item in DataPermissions.items) {
+            val button = Button(this).apply {
+                text = "${item.label}：${DataPermissions.statusLabel(this@SettingsActivity, item.key)}"
+                textSize = 13f
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setOnClickListener { onPermissionClicked(item) }
+            }
+            column.addView(button, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
+            })
+            permissionButtons[item.key] = button
+        }
+
         val backButton = Button(this).apply {
             text = "返回"
             setOnClickListener { finish() }
@@ -217,6 +253,11 @@ class SettingsActivity : Activity() {
             "电池优化：已忽略（后台更稳定）"
         } else {
             "电池优化：未忽略（系统可能限制后台运行）"
+        }
+        for ((key, button) in permissionButtons) {
+            val item = DataPermissions.item(key) ?: continue
+            val newText = "${item.label}：${DataPermissions.statusLabel(this, key)}"
+            if (button.text.toString() != newText) button.text = newText
         }
     }
 
@@ -421,6 +462,211 @@ class SettingsActivity : Activity() {
         }
     }
 
+    // ---- data permissions ----
+
+    private fun onPermissionClicked(item: DataPermissions.Item) {
+        when (item.key) {
+            DataPermissions.KEY_CLIPBOARD -> AlertDialog.Builder(this)
+                .setTitle(item.label)
+                .setMessage(item.what + "\n\n" + item.explanation)
+                .setPositiveButton("知道了", null)
+                .show()
+            DataPermissions.KEY_NOTIFICATIONS ->
+                handleSpecialAccess(item, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            DataPermissions.KEY_USAGE ->
+                handleSpecialAccess(item, Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            DataPermissions.KEY_SHARED_FILES -> handleSharedFiles(item)
+            else -> handleRuntimePermission(item)
+        }
+    }
+
+    private fun handleRuntimePermission(item: DataPermissions.Item) {
+        if (DataPermissions.isGranted(this, item.key)) {
+            if (item.key == DataPermissions.KEY_APP_NOTIFICATIONS) {
+                AlertDialog.Builder(this)
+                    .setTitle("${item.label}：已开启")
+                    .setMessage("如需关闭提醒通知，可在接下来的系统通知设置中操作。")
+                    .setPositiveButton("打开应用通知设置") { _, _ -> openAppNotificationSettings() }
+                    .setNegativeButton("取消", null)
+                    .show()
+                return
+            }
+            AlertDialog.Builder(this)
+                .setTitle("${item.label}：已授权")
+                .setMessage("如需撤销，请在系统应用权限设置中关闭该权限。撤销后工具会立即无法读取相应数据。")
+                .setPositiveButton("打开应用设置") { _, _ -> openAppDetailsSettings() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        if (item.key == DataPermissions.KEY_APP_NOTIFICATIONS) {
+            AlertDialog.Builder(this)
+                .setTitle("开启应用通知")
+                .setMessage("请允许 DSH Lite 发送通知：工具因缺少授权无法读取数据时会发一条本地提醒，同时显示引擎的前台服务通知。\n\n在接下来的系统页面中打开“All DSH Lite notifications”（或“允许通知”）。\n\n如果开关是灰色的，请到 应用信息 → 右上角菜单 → 允许受限设置 后再试。")
+                .setPositiveButton("打开通知设置") { _, _ -> openAppNotificationSettings() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("授权「${item.label}」")
+            .setMessage(item.explanation)
+            .setPositiveButton("继续授权") { _, _ ->
+                pendingRuntimePermission = item.key
+                requestPermissions(item.permissions.toTypedArray(), REQUEST_RUNTIME_PERMISSION)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun handleSpecialAccess(item: DataPermissions.Item, action: String) {
+        val granted = DataPermissions.isGranted(this, item.key)
+        val extra = if (item.key == DataPermissions.KEY_NOTIFICATIONS) {
+            "\n\n提示：Android 13+ 上，侧载安装的 App 如果系统设置里的开关是灰色的，需要先到 应用信息 → 右上角菜单 → 允许受限设置，再回来开启。"
+        } else {
+            ""
+        }
+        if (granted) {
+            AlertDialog.Builder(this)
+                .setTitle("${item.label}：已开启")
+                .setMessage("如需关闭或重新设置，请在接下来的系统页面中操作。")
+                .setPositiveButton("打开系统设置") { _, _ -> openSystemSettings(action) }
+                .setNegativeButton("取消", null)
+                .show()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle("开启「${item.label}」")
+                .setMessage(item.explanation + extra)
+                .setPositiveButton("去开启") { _, _ -> openSystemSettings(action) }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+    }
+
+    private fun openSystemSettings(action: String) {
+        runCatching { startActivity(Intent(action)) }
+            .onFailure { Toast.makeText(this, "无法打开系统设置页", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun openAppDetailsSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }.onFailure { Toast.makeText(this, "无法打开应用设置", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun openAppNotificationSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            startActivity(intent)
+        }.onFailure { Toast.makeText(this, "无法打开应用通知设置", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun handleSharedFiles(item: DataPermissions.Item) {
+        val uri = SharedFiles.treeUri(this)
+        if (uri == null) {
+            AlertDialog.Builder(this)
+                .setTitle("选择可读目录")
+                .setMessage(item.explanation)
+                .setPositiveButton("选择目录") { _, _ -> openTreePicker() }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+        val name = SharedFiles.displayName(this) ?: uri.toString()
+        AlertDialog.Builder(this)
+            .setTitle("共享文件目录：$name")
+            .setMessage("工具只能读取该目录内的文件（只读），不能写入、删除或修改。你可以更换目录或清除授权。")
+            .setPositiveButton("更换目录") { _, _ -> openTreePicker() }
+            .setNeutralButton("清除授权") { _, _ ->
+                SharedFiles.clearTree(this)
+                refreshState()
+                Toast.makeText(this, "已清除目录授权", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun openTreePicker() {
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                ),
+                REQUEST_OPEN_TREE,
+            )
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法打开目录选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun focusPermissionFromIntent(intent: Intent?) {
+        val key = intent?.getStringExtra(EXTRA_FOCUS_PERMISSION) ?: return
+        intent.removeExtra(EXTRA_FOCUS_PERMISSION)
+        val button = permissionButtons[key] ?: return
+        scrollView.post {
+            if (isFinishing) return@post
+            scrollView.smoothScrollTo(0, (button.top - dp(80)).coerceAtLeast(0))
+        }
+        val accent = if (darkTheme) Color.parseColor("#B39DDB") else Color.parseColor("#6750A4")
+        button.setTextColor(accent)
+        handler.postDelayed({
+            if (!isFinishing) button.setTextColor(if (darkTheme) DARK_TEXT else LIGHT_TEXT)
+        }, 2500)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        focusPermissionFromIntent(intent)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_RUNTIME_PERMISSION) return
+        val key = pendingRuntimePermission
+        pendingRuntimePermission = null
+        val item = key?.let { DataPermissions.item(it) }
+        val granted = if (item != null) {
+            DataPermissions.isGranted(this, item.key)
+        } else {
+            grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+        }
+        val label = item?.label ?: "权限"
+        if (granted) {
+            Toast.makeText(this, "已授权「$label」", Toast.LENGTH_SHORT).show()
+        } else {
+            val permanentlyDenied = permissions.indices.any { i ->
+                grantResults.getOrNull(i) != PackageManager.PERMISSION_GRANTED &&
+                    !shouldShowRequestPermissionRationale(permissions[i])
+            }
+            Toast.makeText(
+                this,
+                if (permanentlyDenied) "未授权。系统不再弹出授权框，可点击该项后选择“打开应用设置”手动开启"
+                else "未授权，工具将无法读取该数据",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+        refreshState()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_OPEN_TREE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val ok = SharedFiles.setTree(this, uri)
+        Toast.makeText(
+            this,
+            if (ok) "已选择目录：${SharedFiles.displayName(this) ?: uri.lastPathSegment}" else "无法持久化目录授权",
+            Toast.LENGTH_SHORT,
+        ).show()
+        refreshState()
+    }
+
     override fun onResume() {
         super.onResume()
         handler.removeCallbacks(refreshRunnable)
@@ -433,6 +679,9 @@ class SettingsActivity : Activity() {
     }
 
     companion object {
+        const val EXTRA_FOCUS_PERMISSION = "focus_permission"
+        private const val REQUEST_RUNTIME_PERMISSION = 1001
+        private const val REQUEST_OPEN_TREE = 1002
         private val DARK_BG = Color.parseColor("#111318")
         private val DARK_TEXT = Color.parseColor("#E6E8EC")
         private val DARK_SUBTEXT = Color.parseColor("#A0A8B5")

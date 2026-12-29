@@ -6,11 +6,11 @@
 
 **简体中文**
 
-在 Android 手机和平板上离线运行 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）：用原生 Kotlin 薄壳把 Ubuntu/Node/DSH 运行时装进 APK，界面直接是官方 Web UI，另外提供一个只读的 Android 设备信息工具。
+在 Android 手机和平板上离线运行 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）：用原生 Kotlin 薄壳把 Ubuntu/Node/DSH 运行时装进 APK，界面直接是官方 Web UI，另外提供一组只读的 Android 设备信息与数据工具。
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.3.0**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.4.0**。
 
 ## 截图
 
@@ -24,7 +24,15 @@
 
 - **内置运行时**：Ubuntu Base 24.04.5 + Node 24.22.3 + `@deepseek-ai/dsh@0.4.0-rc.1` + Termux PRoot 5.1.107.106，随 APK 分发，首次启动在 App 私有目录解压，运行时不需要电脑、Termux 或 root。
 - **官方 Web UI**：`dsh --profile web` 只监听 `127.0.0.1`，系统 WebView 全屏加载官方界面；会话、模型设置、登录、流式输出都走官方实现。
-- **只读设备信息工具**：原生 Kotlin 在 `127.0.0.1` 起 MCP 服务，DSH 侧用配置接入 `@deepseek-ai/dsh-mcp-client`，工具名 `mcp__device__device_info`。返回品牌/型号、Android 版本/SDK、ABI、屏幕分辨率/密度、电量/充电状态/电池温度、存储、内存、网络类型/是否计费、亮屏状态、开机时长、语言、时区、App 版本。
+- **只读设备工具（MCP）**：原生 Kotlin 在 `127.0.0.1` 起 MCP 服务，DSH 侧用配置接入 `@deepseek-ai/dsh-mcp-client`。工具包括 `device_info`（品牌/型号、Android 版本/SDK、ABI、屏幕分辨率/密度/刷新率、CPU 核心数与型号、内核版本、传感器、电量/充电状态/温度、存储、内存、网络、亮屏、开机时长、语言、时区、App 版本）、`installed_apps`、`notifications`、`usage_stats`、`clipboard`、`shared_files`、`photos`、`system_info_permissions`。全部只读。
+- **数据权限**：设置页新增“数据权限”区，默认全部关闭。每个工具调用前实时检查对应权限，未授权时不返回任何数据并给出明确指引；同时（同一项 10 分钟内最多一次）发一条本地提醒通知，点击直达设置页对应项。授权前会先弹说明，再由你决定授权：
+  - 应用通知（Android 13+ 的授权提醒与前台服务通知）
+  - 相册（`READ_EXTERNAL_STORAGE`，仅读取图片元数据：文件名/时间/分辨率/大小）
+  - 通知监听（开启之后收到的新通知，内存保留最近 50 条，重启清空）
+  - 使用情况访问（应用前台使用时长，最多最近 7 天）
+  - 共享文件目录（系统 SAF 选择器选一个目录，持久授权，只读列目录与读取 ≤2 MB 文本）
+  - 剪贴板（无需单独授权，Android 10+ 仅前台可读）
+  撤销授权后工具立即失效；通过工具读取的数据会随对话发送给模型提供方。
 - **基础生命周期**：前台服务常驻通知（打开 / 停止）、启动失败页、查看运行日志、重试；日志中的入口 token 会脱敏。
 - **工具审批**：恢复了 DSH 的审批策略（`ask`）；沙箱隔离仍暂缓启用，工具在 PRoot 内以完全访问模式运行，但新会话的敏感工具调用会走官方审批卡片。
 - **极简设置与运维页**：查看运行时状态与版本、启动 / 停止 / 重启引擎、重建运行时（保留 DSH 数据与 workspace）、查看 / 复制 / 分享日志、电池优化设置入口。可从应用内加载页、通知栏“设置”或长按应用图标的“运行状态”快捷方式进入。
@@ -39,15 +47,16 @@
 - **核心功能已在 arm64 真机验证**：登录、对话、基础系统信息读取、暗色模式切换正常。
 - **沙箱隔离仍关闭**：为绕过 PRoot 下不可用的 bwrap/Landlock，当前版本启动 DSH 时设置 `DSH_PERMISSION_MODE=danger-full-access`；审批策略已恢复为 `ask`（新会话生效；旧会话若保留了旧的 `never` 策略，可在会话权限选择器里切换一次）。
 - 重建运行时会保留 DSH 的用户数据目录（`/root/.dsh`）与 `/root/workspace`；其余 guest 临时文件不保留。
-- 还没实现：runtime 与 userdata 分离、WebView 文件上传/下载选择器、手机端布局微调、权限引导。
-- 不包含手机操控、无障碍、Shizuku/ADB、通知/联系人/短信/共享存储读取。
+- 通知监听只能看到开启之后收到的新通知；相册只返回图片元数据，不返回图片内容；共享文件只读文本文件，不能写入/删除；剪贴板在 App 后台时系统禁止读取。
+- 还没实现：runtime 与 userdata 分离、WebView 文件上传/下载选择器、手机端布局微调。
+- 不包含手机操控、无障碍、Shizuku/ADB；联系人、日历、定位、短信、通话记录读取正在 0.5.0 加入。
 - 运行时与用户数据都在 App 私有 `filesDir/runtime/rootfs` 下；卸载 App 会全部丢失。
 - 首次解压约 1.3 GB，需要约 2 GB 可用空间；APK 约 190 MB。
 
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.3.0-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.4.0-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
@@ -103,7 +112,7 @@ bash runtime/install-assets.sh
 
 ```text
 app/                         Android App（Kotlin，单 module）
-  src/main/java/...           MainActivity / DshService / DeviceInfoMcp / RuntimeInstaller
+  src/main/java/...           MainActivity / DshService / SettingsActivity / 设备工具与读取器
 runtime/                     运行时构建脚本与 DNS 预加载
   build-runtime.sh           下载并组装 Ubuntu + Node + DSH + PRoot
   install-assets.sh          把 runtime-out 复制到 app/src/<flavor>
@@ -115,7 +124,7 @@ docs/                        GitHub Pages 宣传页与截图
 
 - runtime 与 userdata 分离；运行时原子升级并保留会话和 Key
 - WebView 文件上传/下载选择器、软键盘/旋转/返回键细节、手机布局微调
-- 只读设备信息的更多字段（需单独设计权限）
+- 更多需授权的只读系统信息（0.5.0：联系人、日历、定位、短信、通话记录）
 - **V2（另行评估）**：手机操控（无障碍读屏/截图/点击/输入/启动应用），Shizuku/ADB 可选，以及通知/联系人/短信/文件等需额外授权的信息读取
 
 ## 许可证与致谢
