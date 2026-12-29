@@ -1,5 +1,17 @@
 # 更新日志
 
+## [0.1.4-preview] - 2026-12-29
+
+> 启动界面跟随 DSH 外观设置：深色模式下不再白屏。
+
+### 新增
+- 原生启动页读取 DSH 的 `ui-theme.preference`（`dark` / `light` / `system`，来自 `$DSH_HOME/cordis.patch.yml` 或 `$DSH_HOME/profiles/web/cordis.patch.yml`，home patch 优先），据此选择深色或浅色启动主题。
+- 深色启动页：背景 `#111318`、浅色文字、深色状态栏 / 导航栏；WebView 底色同步。
+- `system` 或无设置时跟随 Android 系统深色模式；系统启动画面提供 `values-night` 深色主题。
+
+### 验证
+- 模拟器写入 `ui-theme.preference: dark` 后重启：启动页为深色背景 + 浅色文字 + 深色状态栏（见 `screenshot-dark-startup.png`）。
+
 ## [0.1.3-preview] - 2026-12-29
 
 > 修复：从插件设置 / 全局面板返回时回到之前的对话，而不是新建会话。

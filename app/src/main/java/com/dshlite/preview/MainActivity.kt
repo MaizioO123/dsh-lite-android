@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var loadedUrl: String? = null
     private var extracting = false
+    private var startupDark = false
     private val backScript: String by lazy {
         assets.open("back.js").bufferedReader().use { it.readText() }
     }
@@ -53,7 +55,10 @@ class MainActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        startupDark = StartupTheme.isDark(this)
+        setTheme(if (startupDark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
         super.onCreate(savedInstanceState)
+        applySystemBars()
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         buildUi()
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -64,12 +69,27 @@ class MainActivity : Activity() {
         begin()
     }
 
+    private fun applySystemBars() {
+        val bg = if (startupDark) DARK_BG else LIGHT_BG
+        window.setBackgroundDrawable(ColorDrawable(bg))
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        var flags = window.decorView.systemUiVisibility
+        flags = if (startupDark) {
+            flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+        } else {
+            flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+        window.decorView.systemUiVisibility = flags
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun buildUi() {
         val root = FrameLayout(this)
 
         webView = WebView(this)
+        webView.setBackgroundColor(if (startupDark) DARK_BG else LIGHT_BG)
         root.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         webView.visibility = View.GONE
@@ -106,7 +126,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(24), dp(24), dp(24))
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(if (startupDark) DARK_BG else LIGHT_BG)
         }
         root.addView(overlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -114,7 +134,7 @@ class MainActivity : Activity() {
         val title = TextView(this).apply {
             text = "DSH Lite Preview"
             textSize = 22f
-            setTextColor(Color.BLACK)
+            setTextColor(if (startupDark) DARK_TEXT else LIGHT_TEXT)
             gravity = Gravity.CENTER
         }
         overlay.addView(title)
@@ -122,7 +142,7 @@ class MainActivity : Activity() {
         statusText = TextView(this).apply {
             text = "准备中…"
             textSize = 15f
-            setTextColor(Color.DKGRAY)
+            setTextColor(if (startupDark) DARK_SUBTEXT else LIGHT_SUBTEXT)
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, dp(16))
         }
@@ -317,5 +337,14 @@ class MainActivity : Activity() {
             webView.destroy()
         }
         super.onDestroy()
+    }
+
+    companion object {
+        private val DARK_BG = Color.parseColor("#111318")
+        private val DARK_TEXT = Color.parseColor("#E6E8EC")
+        private val DARK_SUBTEXT = Color.parseColor("#A0A8B5")
+        private val LIGHT_BG = Color.WHITE
+        private val LIGHT_TEXT = Color.BLACK
+        private val LIGHT_SUBTEXT = Color.parseColor("#444444")
     }
 }
