@@ -42,12 +42,15 @@
 ## [0.8.2] - 2026-12-29
 
 ### 修复
-- 修复无障碍状态误判：`Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 在部分系统/厂商 ROM 上以短格式 `包名/.Service` 保存，原判断只按完整格式 `包名/包名.Service` 做字符串相等比较，导致系统已启用甚至服务已连接时仍被判断为“未开启”，`current_app` / `ui_dump` 返回 `permission required: accessibility`，设置页状态也显示不一致。现改用 `ComponentIds` 解析全/短两种格式并比较组件，同时参考 `AccessibilityManager` 的已启用列表和实际连接状态。
+- 修复无障碍状态判断：原逻辑只用完整格式字符串去比较 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES`，并可能把已启用/已连接的服务判为“未开启”（`current_app` / `ui_dump` 返回 `permission required: accessibility`）。0.8.2 改用 `ComponentIds` 解析全/短两种格式并比较组件，同时参考 `AccessibilityManager` 的已启用列表和实际连接状态。
 - 通知监听授权判断同步兼容短格式。
 - 无障碍诊断新增“设置列表兼容匹配”“AccessibilityManager 已启用列表包含本服务”“综合判断”三项；服务连接日志会记录系统原始 `enabled_accessibility_services`。
 
 ### 测试
 - 新增 `ComponentIdsTest`（6 个用例），覆盖完整格式、短格式、空白、其他包/服务与异常格式；JVM 单测共 29 个。
+
+### 更正（后续）
+- 当时把原因归结为“系统以短格式保存、App 误判”，这是基于其他项目类似 issue 的推断，**没有拿到用户 vivo 上原始 `enabled_accessibility_services` 作为证据**。后续对照 vivo Android 16/15 的 DSH Go 问题报告（如 #1451、#1329），其 `enabled_accessibility_services` 保存的是完整格式。0.8.2 让状态恢复正常的更可能原因是新增的“已连接实例 / AccessibilityManager”兜底，或系统时序，而非短格式本身。短格式兼容作为防御性处理仍保留，但根因待真机诊断确认。
 
 ## [0.8.1] - 2026-12-29
 
