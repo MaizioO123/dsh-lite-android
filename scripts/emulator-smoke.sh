@@ -5,7 +5,24 @@ set -euo pipefail
 
 apk="${1:?usage: emulator-smoke.sh <x86_64-apk>}"
 adb wait-for-device
-adb install -t "$apk"
+# Give Android's package manager time to settle on slow TCG emulators.
+sleep 20
+installed=0
+for _ in 1 2 3; do
+  if adb install -t "$apk"; then
+    installed=1
+    break
+  fi
+  if adb install --no-streaming -t "$apk"; then
+    installed=1
+    break
+  fi
+  sleep 30
+done
+if [ "$installed" -ne 1 ]; then
+  echo "smoke test failed: APK installation did not complete" >&2
+  exit 1
+fi
 adb shell input keyevent KEYCODE_WAKEUP || true
 adb shell wm dismiss-keyguard || true
 adb shell am start -n com.dshlite.preview/.MainActivity
