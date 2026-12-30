@@ -11,7 +11,9 @@ adb shell wm dismiss-keyguard || true
 adb shell am start -n com.dshlite.preview/.MainActivity
 
 ready=0
-for _ in $(seq 1 48); do
+# Software-emulated (TCG) CI runners can need several minutes for the first
+# runtime extraction and engine start; allow up to 10 minutes.
+for _ in $(seq 1 120); do
   sleep 5
   services="$(adb shell dumpsys activity services com.dshlite.preview 2>/dev/null || true)"
   port="$(adb shell "cat /proc/net/tcp 2>/dev/null | grep -i ':0C08 ' || true")"
