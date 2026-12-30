@@ -46,6 +46,25 @@ object DataBackup {
         val skippedDangling: Int = 0,
     )
 
+    enum class RestoreScope {
+        ALL,
+        SETTINGS_LOGIN,
+        WORKSPACE,
+    }
+
+    data class Preview(
+        val createdAt: String,
+        val appVersion: String,
+        val files: Int,
+        val directories: Int,
+        val settingsFiles: Int,
+        val workspaceFiles: Int,
+        val sessionFiles: Int,
+        val hasCredentials: Boolean,
+        val hasProfiles: Boolean,
+        val hasWorkspace: Boolean,
+    )
+
     private fun oldDir(root: File): File = File(root.parentFile, root.name + OLD_SUFFIX)
     private fun stagingDir(root: File): File = File(root.parentFile, root.name + STAGING_SUFFIX)
 
@@ -59,9 +78,92 @@ object DataBackup {
             runCatching { old.renameTo(root) }
         }
         if (root.isDirectory && old.isDirectory) {
-            runCatching { old.deleteRecursively() }
+            runCatching { deleteTreeNoFollow(old) }
         }
-        if (staging.exists()) runCatching { staging.deleteRecursively() }
+        if (staging.exists()) runCatching { deleteTreeNoFollow(staging) }
+    }
+
+    /**
+     * Inspect a plain (already-decrypted for .dshenc) backup without touching
+     * userdata. The caller handles password decryption before this call.
+     */
+    fun inspect(zipFile: File): Preview {
+        ZipFile(zipFile).use { zip ->
+            val manifest = readManifest(zip)
+            if (manifest.optInt("format", -1) != FORMAT) {
+                throw IllegalArgumentException("不支持的备份格式（format=${manifest.optInt("format", -1)}）")
+            }
+            var files = 0
+            var directories = 0
+            var settings = 0
+            var workspace = 0
+            var sessions = 0
+            var hasCredentials = false
+            var hasProfiles = false
+            var hasWorkspace = false
+            val enumEntries = zip.entries()
+            while (enumEntries.hasMoreElements()) {
+                val entry = enumEntries.nextElement()
+                val name = entry.name
+                if (name == MANIFEST) continue
+                if (!isSafeRelative(name)) throw IllegalArgumentException("备份包含不安全的路径：$name")
+                if (!name.startsWith("dsh/") && !name.startsWith("workspace/")) {
+                    throw IllegalArgumentException("备份包含未知文件：$name")
+                }
+                if (entry.isDirectory || name.endsWith("/")) {
+                    directories++
+                    if (name == "workspace/") hasWorkspace = true
+                } else {
+                    files++
+                    if (isSettingsPath(name)) {
+                        settings++
+                        if (name == "dsh/.credentials.yaml") hasCredentials = true
+                        if (name.startsWith("dsh/profiles/")) hasProfiles = true
+                    }
+                    if (name.startsWith("workspace/")) {
+                        workspace++
+                        hasWorkspace = true
+                    }
+                    if (name.startsWith("dsh/sessions/")) sessions++
+                }
+            }
+            return Preview(
+                createdAt = manifest.optString("createdAt"),
+                appVersion = manifest.optString("appVersion"),
+                files = files,
+                directories = directories,
+                settingsFiles = settings,
+                workspaceFiles = workspace,
+                sessionFiles = sessions,
+                hasCredentials = hasCredentials,
+                hasProfiles = hasProfiles,
+                hasWorkspace = hasWorkspace,
+            )
+        }
+    }
+
+    private fun readManifest(zip: ZipFile): JSONObject {
+        val manifestEntry = zip.getEntry(MANIFEST)
+            ?: throw IllegalArgumentException("不是 DSH Lite 备份：缺少 $MANIFEST")
+        if (manifestEntry.isDirectory) throw IllegalArgumentException("备份清单不合法")
+        val manifestText = zip.getInputStream(manifestEntry).use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(4096)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > 256 * 1024) throw IllegalArgumentException("备份清单过大")
+                out.write(buf, 0, n)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+        return try {
+            JSONObject(manifestText)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("备份清单解析失败：${e.message ?: e.javaClass.simpleName}")
+        }
     }
 
     fun export(context: Context, output: OutputStream, root: File): Info {
@@ -228,14 +330,32 @@ object DataBackup {
         }
     }
 
-    /** Restore a backup ZIP into [root]. The previous root is restored on error. */
-    fun restore(zipFile: File, root: File, onProgress: (Int) -> Unit = {}): Info {
+    /** Restore a complete backup ZIP into [root]. The previous root is restored on error. */
+    fun restore(zipFile: File, root: File, onProgress: (Int) -> Unit = {}): Info =
+        restoreScoped(zipFile, root, RestoreScope.ALL, onProgress)
+
+    /**
+     * Restore all or one selected scope. Selective restore starts from the
+     * current userdata (hard-linked where possible), removes only the selected
+     * paths, overlays those paths from the backup, then performs the same atomic
+     * root swap. Unselected files, sessions and workspace therefore survive.
+     */
+    fun restoreScoped(
+        zipFile: File,
+        root: File,
+        scope: RestoreScope,
+        onProgress: (Int) -> Unit = {},
+    ): Info {
         val parent = root.parentFile ?: throw IllegalArgumentException("用户数据目录没有父目录")
         if (!parent.isDirectory && !parent.mkdirs()) throw IllegalStateException("无法创建用户数据父目录")
         recoverInterrupted(root)
         val staging = File(parent, root.name + STAGING_SUFFIX)
-        if (staging.exists()) staging.deleteRecursively()
+        if (staging.exists()) deleteTreeNoFollow(staging)
         if (!staging.mkdirs()) throw IllegalStateException("无法创建用户数据恢复目录")
+        if (scope != RestoreScope.ALL) {
+            copyCurrentForSelective(root, staging)
+            removeSelectedFromStaging(staging, scope)
+        }
         val stagingBase = staging.canonicalFile.toPath()
         val symlinks = ArrayList<Pair<String, String>>()
         val executables = HashSet<String>()
@@ -245,27 +365,7 @@ object DataBackup {
         var manifestSymlinks = 0
         try {
             ZipFile(zipFile).use { zip ->
-                val manifestEntry = zip.getEntry(MANIFEST)
-                    ?: throw IllegalArgumentException("不是 DSH Lite 备份：缺少 $MANIFEST")
-                if (manifestEntry.isDirectory) throw IllegalArgumentException("备份清单不合法")
-                val manifestText = zip.getInputStream(manifestEntry).use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buf = ByteArray(4096)
-                    var total = 0
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                        if (total > 256 * 1024) throw IllegalArgumentException("备份清单过大")
-                        out.write(buf, 0, n)
-                    }
-                    out.toString(Charsets.UTF_8.name())
-                }
-                val manifest = try {
-                    JSONObject(manifestText)
-                } catch (e: Exception) {
-                    throw IllegalArgumentException("备份清单解析失败：${e.message ?: e.javaClass.simpleName}")
-                }
+                val manifest = readManifest(zip)
                 if (manifest.optInt("format", -1) != FORMAT) {
                     throw IllegalArgumentException("不支持的备份格式（format=${manifest.optInt("format", -1)}）")
                 }
@@ -290,7 +390,7 @@ object DataBackup {
                         if (!resolvedTarget.startsWith(stagingBase)) {
                             throw IllegalArgumentException("备份符号链接指向恢复目录之外：$key")
                         }
-                        symlinks.add(key to target)
+                        if (inScope(key, scope)) symlinks.add(key to target)
                     }
                 }
                 manifestSymlinks = symlinks.size
@@ -303,12 +403,14 @@ object DataBackup {
                     if (!name.startsWith("dsh/") && !name.startsWith("workspace/")) {
                         throw IllegalArgumentException("备份包含未知文件：$name")
                     }
+                    if (!inScope(name, scope)) continue
                     val out = resolveInside(stagingBase, name)
                         ?: throw IllegalArgumentException("备份包含不安全的路径：$name")
                     if (entry.isDirectory || name.endsWith("/")) {
                         out.mkdirs()
                     } else {
                         out.parentFile?.mkdirs()
+                        if (out.exists() || Files.isSymbolicLink(out.toPath())) deleteTreeNoFollow(out)
                         zip.getInputStream(entry).use { input ->
                             FileOutputStream(out).use { fos ->
                                 val buf = ByteArray(256 * 1024)
@@ -326,7 +428,10 @@ object DataBackup {
                 }
             }
             val dsh = File(staging, "dsh")
-            if (!dsh.isDirectory) throw IllegalArgumentException("备份缺少 dsh/ 目录")
+            if (scope == RestoreScope.ALL && !dsh.isDirectory) {
+                throw IllegalArgumentException("备份缺少 dsh/ 目录")
+            }
+            dsh.mkdirs()
             File(staging, "workspace").mkdirs()
             // Links are created only after all regular files/dirs, so a link
             // can never redirect a later extraction outside the staging dir.
@@ -340,7 +445,7 @@ object DataBackup {
                 Files.createSymbolicLink(linkFile.toPath(), Paths.get(target))
             }
             val old = File(parent, root.name + OLD_SUFFIX)
-            if (old.exists()) old.deleteRecursively()
+            if (old.exists()) deleteTreeNoFollow(old)
             val hadTarget = root.exists()
             if (hadTarget && !root.renameTo(old)) {
                 throw IllegalStateException("无法备份当前用户数据，导入取消")
@@ -349,12 +454,12 @@ object DataBackup {
                 runCatching { if (hadTarget && old.isDirectory && !root.exists()) old.renameTo(root) }
                 throw IllegalStateException("无法切换到恢复后的用户数据，已保留旧数据")
             }
-            runCatching { old.deleteRecursively() }
+            runCatching { deleteTreeNoFollow(old) }
             onProgress(entries)
             return Info(createdAt, appVersion, entries, manifestSymlinks, executables.size)
         } catch (e: Throwable) {
             runCatching {
-                if (staging.exists()) staging.deleteRecursively()
+                if (staging.exists()) deleteTreeNoFollow(staging)
                 val old = File(parent, root.name + OLD_SUFFIX)
                 if (!root.exists() && old.isDirectory) old.renameTo(root)
             }
@@ -366,6 +471,78 @@ object DataBackup {
         if (name.isEmpty() || name.startsWith("/") || name.contains('\\') || name.contains('\u0000')) return false
         val parts = name.trimEnd('/').split('/')
         return parts.isNotEmpty() && parts.none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    private fun isSettingsPath(name: String): Boolean {
+        val rel = name.trimEnd('/')
+        return rel == "dsh/.credentials.yaml" ||
+            rel == "dsh/.anonymous-user-id" ||
+            rel == "dsh/profiles" ||
+            rel.startsWith("dsh/profiles/")
+    }
+
+    private fun inScope(name: String, scope: RestoreScope): Boolean {
+        if (scope == RestoreScope.ALL) return true
+        val rel = name.trimEnd('/')
+        return when (scope) {
+            RestoreScope.ALL -> true
+            RestoreScope.SETTINGS_LOGIN -> rel == "dsh" || isSettingsPath(rel)
+            RestoreScope.WORKSPACE -> rel == "workspace" || rel.startsWith("workspace/")
+        }
+    }
+
+    /** Hard-link current data into staging where possible; never follow symlinks. */
+    private fun copyCurrentForSelective(source: File, staging: File) {
+        if (!source.isDirectory) return
+        source.listFiles()?.forEach { child ->
+            copyTreeEntry(child, File(staging, child.name))
+        }
+    }
+
+    private fun copyTreeEntry(source: File, destination: File) {
+        val sourcePath = source.toPath()
+        if (Files.isSymbolicLink(sourcePath)) {
+            destination.parentFile?.mkdirs()
+            if (Files.isSymbolicLink(destination.toPath()) || destination.exists()) deleteTreeNoFollow(destination)
+            Files.createSymbolicLink(destination.toPath(), Files.readSymbolicLink(sourcePath))
+        } else if (source.isDirectory) {
+            destination.mkdirs()
+            source.listFiles()?.forEach { child ->
+                copyTreeEntry(child, File(destination, child.name))
+            }
+        } else if (source.isFile) {
+            destination.parentFile?.mkdirs()
+            val linked = runCatching { Files.createLink(destination.toPath(), sourcePath) }.isSuccess
+            if (!linked) {
+                source.copyTo(destination, overwrite = true)
+                runCatching { Os.chmod(destination.absolutePath, Os.stat(source.absolutePath).st_mode and 0x1FF) }
+            }
+        }
+    }
+
+    private fun removeSelectedFromStaging(staging: File, scope: RestoreScope) {
+        when (scope) {
+            RestoreScope.SETTINGS_LOGIN -> {
+                deleteTreeNoFollow(File(staging, "dsh/.credentials.yaml"))
+                deleteTreeNoFollow(File(staging, "dsh/.anonymous-user-id"))
+                deleteTreeNoFollow(File(staging, "dsh/profiles"))
+            }
+            RestoreScope.WORKSPACE -> deleteTreeNoFollow(File(staging, "workspace"))
+            RestoreScope.ALL -> Unit
+        }
+    }
+
+    /** Delete a tree without following symlinked directories out of it. */
+    private fun deleteTreeNoFollow(file: File) {
+        val path = file.toPath()
+        if (Files.isSymbolicLink(path)) {
+            runCatching { Files.deleteIfExists(path) }
+            return
+        }
+        if (file.isDirectory) {
+            file.listFiles()?.forEach { deleteTreeNoFollow(it) }
+        }
+        runCatching { Files.deleteIfExists(path) }
     }
 
     private fun resolveInside(base: Path, name: String): File? {

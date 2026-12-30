@@ -2,6 +2,8 @@ package com.dshlite.preview
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -245,14 +247,45 @@ object ControlTools {
             ControlAudit.log(context, "tap", who, "已拦截：${risk.reason}")
             throw ToolFailureException("敏感界面已拦截：${risk.reason}，请让用户手动操作。")
         }
-        val x = args.optDouble("x", Double.NaN)
-        val y = args.optDouble("y", Double.NaN)
-        if (x.isNaN() || y.isNaN()) throw ToolFailureException("请提供 x、y 屏幕像素坐标。")
+        var x = args.optDouble("x", Double.NaN)
+        var y = args.optDouble("y", Double.NaN)
+        val textQuery = args.optString("text").trim()
+        val viewIdQuery = args.optString("view_id").trim()
+        val descQuery = args.optString("content_desc").trim()
+        var matchedLabel = ""
+        if (x.isNaN() || y.isNaN()) {
+            if (textQuery.isEmpty() && viewIdQuery.isEmpty() && descQuery.isEmpty()) {
+                throw ToolFailureException("请提供 x、y 屏幕像素坐标，或提供 text / view_id / content_desc 选择节点。")
+            }
+            if (root == null) throw ToolFailureException("当前没有可读取的活动窗口。")
+            val matches = findNodeMatches(root, textQuery, viewIdQuery, descQuery)
+            if (matches.isEmpty()) {
+                throw ToolFailureException("未找到匹配的可见节点；请用 ui_dump 查看 text / content_desc / view_id。")
+            }
+            if (matches.size > 1) {
+                throw ToolFailureException("匹配到 ${matches.size} 个节点，请用更精确的条件或 x、y 坐标。")
+            }
+            val node = matches.first()
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            if (bounds.width() <= 0 || bounds.height() <= 0) {
+                throw ToolFailureException("匹配节点的屏幕范围为空，无法点击。")
+            }
+            x = (bounds.left + bounds.right) / 2.0
+            y = (bounds.top + bounds.bottom) / 2.0
+            matchedLabel = buildString {
+                append(" [")
+                if (textQuery.isNotEmpty()) append("text=$textQuery ")
+                if (viewIdQuery.isNotEmpty()) append("view_id=$viewIdQuery ")
+                if (descQuery.isNotEmpty()) append("content_desc=$descQuery ")
+                append("]")
+            }
+        }
         val size = realDisplaySize(context)
         if (x < 0 || y < 0 || x >= size.first || y >= size.second) {
             throw ToolFailureException("坐标超出屏幕范围（0..${size.first - 1}, 0..${size.second - 1}）。")
         }
-        val summary = "点击 (${x.toInt()}, ${y.toInt()}) @ $who"
+        val summary = "点击 (${x.toInt()}, ${y.toInt()}) @ $who$matchedLabel"
         requireUserAllow(
             context, "tap", summary,
             "操作：在屏幕坐标 (${x.toInt()}, ${y.toInt()}) 点击一次\n当前应用：$who\n\n点击可能触发不可撤销的操作，请确认目标位置。",
@@ -267,7 +300,7 @@ object ControlTools {
         val ok = dispatchGesture(svc, gesture)
         ControlAudit.log(context, "tap", summary, if (ok) "成功" else "失败")
         if (!ok) throw ToolFailureException("点击手势未执行成功（可能被系统中断）。")
-        return "已点击 (${x.toInt()}, ${y.toInt()})，当前应用：$who"
+        return "已点击 (${x.toInt()}, ${y.toInt()})，当前应用：$who$matchedLabel"
     }
 
     fun swipe(context: Context, args: JSONObject): String {
@@ -335,7 +368,7 @@ object ControlTools {
         val preview = text.replace("\n", " ").take(100) + if (text.length > 100) "…" else ""
         requireUserAllow(
             context, "input_text", summary,
-            "操作：向当前输入框写入文本（共 ${text.length} 字${if (append) "，追加" else "，替换原内容"}）：\n\"$preview\"\n当前应用：$who",
+            "操作：向当前输入框写入文本（共 ${text.length} 字${if (append) "，追加" else "，替换原内容"}）：\n\"$preview\"\n当前应用：$who\n\n如果输入框不支持直接写入，会临时使用剪贴板粘贴并尽量恢复原剪贴板。",
         )
         val bundle = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, finalText)
@@ -343,10 +376,68 @@ object ControlTools {
         val currentSvc = DshAccessibilityService.instance ?: svc
         val freshFocus = currentSvc.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         val target = if (freshFocus != null && freshFocus.isEditable && !freshFocus.isPassword) freshFocus else focus
-        val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
-        ControlAudit.log(context, "input_text", summary, if (ok) "成功" else "失败")
-        if (!ok) throw ToolFailureException("输入框不支持设置文本（ACTION_SET_TEXT 失败）。")
-        return "已写入 ${text.length} 个字符（当前应用：$who）。"
+        var method = "直接写入"
+        var ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
+        if (!ok) {
+            ok = pasteFallback(context, target, finalText)
+            if (ok) method = "剪贴板粘贴兜底"
+        }
+        ControlAudit.log(context, "input_text", summary, if (ok) "成功（$method）" else "失败")
+        if (!ok) throw ToolFailureException("输入框不支持直接写入，剪贴板粘贴也失败；请让用户手动输入。")
+        return "已写入 ${text.length} 个字符（$method，当前应用：$who）。"
+    }
+
+    /**
+     * Best-effort fallback for custom editable fields that reject
+     * ACTION_SET_TEXT. The confirmation dialog tells the user clipboard input
+     * may be used; restore the old clip when readable, otherwise clear it so
+     * the typed text (possibly sensitive) does not remain on the clipboard.
+     */
+    private fun pasteFallback(context: Context, node: AccessibilityNodeInfo, text: String): Boolean {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        val previous = runCatching { clipboard.primaryClip }.getOrNull()
+        val set = runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("DSH Lite input", text)) }.isSuccess
+        if (!set) return false
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        runCatching { Thread.sleep(150) }
+        if (previous != null && previous.itemCount > 0) {
+            runCatching { clipboard.setPrimaryClip(previous) }
+        } else {
+            runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("", "")) }
+        }
+        return pasted
+    }
+
+    private fun findNodeMatches(
+        root: AccessibilityNodeInfo,
+        textQuery: String,
+        viewIdQuery: String,
+        descQuery: String,
+    ): List<AccessibilityNodeInfo> {
+        val exact = ArrayList<AccessibilityNodeInfo>()
+        val partial = ArrayList<AccessibilityNodeInfo>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 2000) {
+            val node = queue.removeFirst()
+            visited++
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+            if (!node.isVisibleToUser) continue
+            if (viewIdQuery.isNotEmpty()) {
+                val id = node.viewIdResourceName ?: continue
+                if (id != viewIdQuery && !id.endsWith("/$viewIdQuery")) continue
+            }
+            val nodeText = if (node.isPassword) "" else node.text?.toString().orEmpty()
+            val nodeDesc = node.contentDescription?.toString().orEmpty()
+            if (textQuery.isNotEmpty() && !nodeText.contains(textQuery, ignoreCase = true)) continue
+            if (descQuery.isNotEmpty() && !nodeDesc.contains(descQuery, ignoreCase = true)) continue
+            val exactText = textQuery.isEmpty() || nodeText.equals(textQuery, ignoreCase = true)
+            val exactDesc = descQuery.isEmpty() || nodeDesc.equals(descQuery, ignoreCase = true)
+            if (exactText && exactDesc) exact.add(node) else partial.add(node)
+        }
+        return exact.ifEmpty { partial }
     }
 
     fun pressKey(context: Context, args: JSONObject): String {

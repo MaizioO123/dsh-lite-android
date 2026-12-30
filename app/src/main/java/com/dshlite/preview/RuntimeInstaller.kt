@@ -10,6 +10,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.security.PublicKey
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -131,9 +132,18 @@ object RuntimeInstaller {
      * restored; on success the old rootfs is removed. User data is untouched.
      */
     fun importRuntimeZip(context: Context, zipFile: File, onEntries: (Int) -> Unit): RuntimeSpec {
+        return importRuntimeZip(context, zipFile, onEntries, null)
+    }
+
+    fun importRuntimeZip(
+        context: Context,
+        zipFile: File,
+        onEntries: (Int) -> Unit,
+        publicKey: PublicKey?,
+    ): RuntimeSpec {
         synchronized(lock) {
             log(context, "import pack ${zipFile.name}")
-            RuntimePack.open(zipFile, detectAbi()).use { pack ->
+            RuntimePack.open(zipFile, detectAbi(), publicKey).use { pack ->
                 if (!pack.verifyRootfs()) {
                     throw IllegalStateException("运行时包校验失败：rootfs 的 SHA-256 或大小不匹配")
                 }

@@ -92,7 +92,17 @@ jobs:
           npm --version
           node --version
 
+      - name: Restore runtime build cache
+        id: runtime-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            runtime-out/arm64-v8a
+            runtime-out/x86_64
+          key: runtime-out-v1-${{ runner.os }}-${{ hashFiles('runtime/**') }}
+
       - name: Build bundled runtimes (arm64 + x86_64)
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: bash runtime/build-runtime.sh arm64-v8a x86_64
 
       - name: Install runtime assets into flavors

@@ -44,7 +44,7 @@ import java.util.Locale
  */
 @SuppressLint("SetTextI18n")
 class SettingsActivity : Activity() {
-    private var darkTheme = false
+    internal var darkTheme = false
     private lateinit var statusText: TextView
     private lateinit var versionText: TextView
     private lateinit var batteryText: TextView
@@ -53,20 +53,21 @@ class SettingsActivity : Activity() {
     @Volatile private var sandboxProbing = false
     private lateinit var wakeButton: Button
     private lateinit var controlButton: Button
-    private lateinit var scrollView: ScrollView
-    private val permissionButtons = LinkedHashMap<String, Button>()
+    internal lateinit var scrollView: ScrollView
+    internal val permissionButtons = LinkedHashMap<String, Button>()
     private var autoRestoreButton: Button? = null
     private var vivoGuideText: TextView? = null
-    private var pendingRuntimePermission: String? = null
+    internal var pendingRuntimePermission: String? = null
     private var rebuilding = false
-    private var waitingForRestart = false
-    private var dataOp: String? = null
-    private var dataOpRestart = false
-    private var dataOpTemp: File? = null
-    private var pendingBackupPassword: String? = null
+    internal var waitingForRestart = false
+    internal var dataOp: String? = null
+    internal var dataOpRestart = false
+    internal var dataOpTemp: File? = null
+    @Volatile internal var workspaceOpRunning = false
+    internal var pendingBackupPassword: String? = null
     private var pendingRuntimePack: File? = null
     private var pendingRuntimeSpec: RuntimeSpec? = null
-    private val handler = Handler(Looper.getMainLooper())
+    internal val handler = Handler(Looper.getMainLooper())
 
     private val refreshRunnable = object : Runnable {
         override fun run() {
@@ -85,7 +86,7 @@ class SettingsActivity : Activity() {
         focusPermissionFromIntent(intent)
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    internal fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun applyWindowTheme() {
         val bg = if (darkTheme) DARK_BG else LIGHT_BG
@@ -223,6 +224,26 @@ class SettingsActivity : Activity() {
         }
         column.addView(restoreDataButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        val importWorkspaceButton = Button(this).apply {
+            text = "导入文件到工作区（SAF）"
+            setOnClickListener { chooseWorkspaceImport() }
+        }
+        column.addView(importWorkspaceButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        val exportWorkspaceButton = Button(this).apply {
+            text = "导出工作区文件（SAF）"
+            setOnClickListener { confirmWorkspaceExport() }
+        }
+        column.addView(exportWorkspaceButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        val workspaceNote = TextView(this).apply {
+            text = "导入不会覆盖同名文件，会自动追加 -1、-2；导出会跳过符号链接。通过系统分享菜单发送的文本/文件会保存到工作区 Inbox。"
+            textSize = 12f
+            setTextColor(sub)
+            setLineSpacing(0f, 1.25f)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        column.addView(workspaceNote)
 
         val logButton = Button(this).apply {
             text = "查看 / 复制 / 分享日志"
@@ -440,7 +461,7 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun refreshState() {
+    internal fun refreshState() {
         val phase = when (EngineState.phase) {
             "running" -> "运行中" + if (EngineState.port > 0) "（端口 ${EngineState.port}）" else ""
             "starting" -> EngineState.status.ifEmpty { "正在启动" }
@@ -482,107 +503,10 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun autoRestoreLabel(): String {
-        val wanted = AccessibilityKeeper.wanted(this)
-        val granted = AccessibilityKeeper.granted(this)
-        return when {
-            !wanted && granted -> "自动恢复无障碍：已关闭（点击开启；额外权限已授予）"
-            !wanted -> "自动恢复无障碍：未开启（点击配置）"
-            !granted -> "自动恢复无障碍：已开启，但缺少系统设置权限（点击授权）"
-            else -> "自动恢复无障碍：已开启（点击管理）"
-        }
-    }
 
-    private fun onAutoRestoreClicked() {
-        val wanted = AccessibilityKeeper.wanted(this)
-        if (wanted) {
-            if (!AccessibilityKeeper.granted(this)) {
-                showAutoRestoreGrantDialog()
-                return
-            }
-            AlertDialog.Builder(this)
-                .setTitle("自动恢复无障碍：已开启")
-                .setMessage(
-                    "系统把 DSH Lite 的无障碍服务从设置里移除，或服务留在列表里超过 10 秒没有连接时，" +
-                        "DSH Lite 会自动写回并尝试重新绑定。\n\n" +
-                        "注意：开启后，你在系统设置里手动关闭“屏幕读取（无障碍）”也会被自动重新打开；" +
-                        "要停用请在这里关闭。强制停止 DSH Lite 后，需要重新打开 DSH Lite 才会恢复。\n\n" +
-                        "这与 DSH Go 的“自动恢复无障碍”原理相同，需要 WRITE_SECURE_SETTINGS 权限。"
-                )
-                .setPositiveButton("关闭自动恢复") { _, _ ->
-                    AccessibilityKeeper.setWanted(this, false)
-                    Toast.makeText(this, "已关闭自动恢复", Toast.LENGTH_SHORT).show()
-                    refreshState()
-                }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
-        if (!AccessibilityKeeper.granted(this)) {
-            showAutoRestoreGrantDialog()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("开启自动恢复无障碍")
-            .setMessage(
-                "系统移除 DSH Lite 的无障碍服务或服务长时间未连接时，会自动把它写回系统设置并重新绑定。\n\n" +
-                    "开启后，你在系统设置里手动关闭“屏幕读取（无障碍）”也会被自动重新打开；" +
-                    "要停用请回到这里关闭。强制停止 DSH Lite 后，需要重新打开 DSH Lite 才会恢复。\n\n" +
-                    "原理与 DSH Go 的“自动恢复无障碍”相同。"
-            )
-            .setPositiveButton("开启") { _, _ ->
-                AccessibilityKeeper.setWanted(this, true)
-                AccessibilityKeeper.checkInBackground(this)
-                Toast.makeText(this, "已开启自动恢复", Toast.LENGTH_SHORT).show()
-                refreshState()
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
 
-    private fun showAutoRestoreGrantDialog() {
-        val command = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
-        val shizuku = if (ShizukuGrant.isRunning()) "运行中" else "未检测到运行中的 Shizuku"
-        AlertDialog.Builder(this)
-            .setTitle("自动恢复需要额外授权")
-            .setMessage(
-                "自动恢复需要使用 WRITE_SECURE_SETTINGS（修改系统设置）权限，普通弹窗无法授予，需要一次性授权：" +
-                    "\n\n通过 Shizuku（当前：$shizuku）：点“通过 Shizuku 授予”，按提示允许后会自动授予并开启。" +
-                    "\n\n或者连接电脑执行一次：\n$command" +
-                    "\n\n授予后回到本页，再点“自动恢复无障碍”即可开启。开启后，系统设置里关闭无障碍会被自动重新打开；" +
-                    "要停用请回本页关闭；被强制停止后需要重新打开 DSH Lite。"
-            )
-            .setPositiveButton("复制命令") { _, _ -> copyCommand(command) }
-            .setNeutralButton("通过 Shizuku 授予") { _, _ -> grantViaShizuku() }
-            .setNegativeButton("关闭", null)
-            .show()
-    }
 
-    private fun grantViaShizuku() {
-        if (!ShizukuGrant.isRunning()) {
-            Toast.makeText(this, "未检测到 Shizuku 服务；请先启动 Shizuku，或使用 ADB 命令", Toast.LENGTH_LONG).show()
-            return
-        }
-        ShizukuGrant.grant(this) { ok, message ->
-            if (isFinishing || isDestroyed) return@grant
-            if (ok) {
-                AccessibilityKeeper.setWanted(this, true)
-                AccessibilityKeeper.checkInBackground(this)
-            }
-            Toast.makeText(
-                this,
-                if (ok) "已通过 Shizuku 授予权限，并开启自动恢复" else message,
-                Toast.LENGTH_LONG,
-            ).show()
-            refreshState()
-        }
-    }
 
-    private fun copyCommand(command: String) {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("ADB command", command))
-        Toast.makeText(this, "ADB 命令已复制", Toast.LENGTH_SHORT).show()
-    }
 
     private fun approvalSummary(): String {
         val base = "工具审批：已开启（新会话默认询问）"
@@ -733,132 +657,28 @@ class SettingsActivity : Activity() {
 
     // ---- user-data backup / restore, runtime update pack, and log export ----
 
-    private fun isDataBusy(): Boolean = rebuilding || dataOp != null
+    internal fun isDataBusy(): Boolean = rebuilding || dataOp != null || workspaceOpRunning
 
-    private fun engineActive(): Boolean =
+    internal fun engineActive(): Boolean =
         EngineState.phase == "running" || EngineState.phase == "starting"
 
-    private fun confirmBackup() {
-        if (isDataBusy()) return
-        AlertDialog.Builder(this)
-            .setTitle("备份用户数据")
-            .setMessage("将打包 DSH 配置、登录凭据、会话和 /root/workspace，保存为你选择位置的文件。\n\n推荐使用口令加密：恢复时必须输入正确口令；口令不会保存在 App 中，忘记后无法找回。\n\n明文 ZIP 不加密，可能泄露 API Key 与会话内容；请只在可信位置保存，或选择加密备份。\n\n备份前会停止引擎，完成后按原状态启动。")
-            .setPositiveButton("加密备份（推荐）") { _, _ -> promptBackupPassword() }
-            .setNeutralButton("明文 ZIP") { _, _ -> startBackupFlow(encrypted = false, password = null) }
-            .setNegativeButton("取消", null)
-            .show()
-    }
 
-    private fun promptBackupPassword() {
-        if (isDataBusy()) return
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(8), dp(24), 0)
-        }
-        val password = EditText(this).apply {
-            hint = "备份口令（至少 ${BackupCrypto.MIN_PASSWORD_CHARS} 个字符）"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine()
-        }
-        val confirm = EditText(this).apply {
-            hint = "再次输入口令"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine()
-        }
-        column.addView(password, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        column.addView(confirm, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8)
-        })
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("设置备份口令")
-            .setMessage("口令不会保存在 App 中；忘记口令将无法恢复这个备份。")
-            .setView(column)
-            .setPositiveButton("继续", null)
-            .setNegativeButton("取消", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val first = password.text.toString()
-                val second = confirm.text.toString()
-                if (first.length < BackupCrypto.MIN_PASSWORD_CHARS) {
-                    password.error = "口令至少 ${BackupCrypto.MIN_PASSWORD_CHARS} 个字符"
-                    return@setOnClickListener
-                }
-                if (first != second) {
-                    confirm.error = "两次输入不一致"
-                    return@setOnClickListener
-                }
-                password.text?.clear()
-                confirm.text?.clear()
-                dialog.dismiss()
-                startBackupFlow(encrypted = true, password = first)
-            }
-        }
-        dialog.show()
-    }
 
-    private fun confirmRestore() {
-        if (isDataBusy()) return
-        AlertDialog.Builder(this)
-            .setTitle("恢复用户数据")
-            .setMessage("将用所选备份替换当前 DSH 配置、登录凭据、会话和 /root/workspace。\n\n恢复前会停止引擎；建议先备份当前数据。备份可能包含 API Key 与会话内容：加密备份在选择文件后要求输入口令；旧版明文 ZIP 不加密，请确认来源可信。若文件校验失败或口令错误，当前数据不会被改动。继续吗？")
-            .setPositiveButton("选择备份文件") { _, _ -> startRestoreFlow() }
-            .setNegativeButton("取消", null)
-            .show()
-    }
 
-    private fun startBackupFlow(encrypted: Boolean, password: String?) {
-        if (isDataBusy()) return
-        pendingBackupPassword = password
-        dataOp = OP_BACKUP
-        dataOpRestart = engineActive()
-        waitingForRestart = false
-        beginDataStop("正在停止引擎以备份用户数据…") {
-            try {
-                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    if (encrypted) {
-                        type = "application/octet-stream"
-                        putExtra(Intent.EXTRA_TITLE, "dsh-lite-backup-$stamp.dshenc")
-                    } else {
-                        type = "application/zip"
-                        putExtra(Intent.EXTRA_TITLE, "dsh-lite-backup-$stamp.zip")
-                    }
-                }
-                startActivityForResult(intent, REQUEST_EXPORT_BACKUP)
-            } catch (e: Exception) {
-                finishDataOp("无法打开文件选择器：${e.message ?: e.javaClass.simpleName}", true)
-            }
-        }
-    }
 
-    private fun startRestoreFlow() {
-        if (isDataBusy()) return
-        dataOp = OP_RESTORE
-        dataOpRestart = engineActive()
-        waitingForRestart = false
-        beginDataStop("正在停止引擎以恢复用户数据…") {
-            try {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                }
-                startActivityForResult(intent, REQUEST_IMPORT_BACKUP)
-            } catch (e: Exception) {
-                finishDataOp("无法打开文件选择器：${e.message ?: e.javaClass.simpleName}", true)
-            }
-        }
-    }
+
+
+
+
+
+
 
     /**
      * If the engine was running, stop it (with DshService's stop action) and
      * call [afterStop] once it reports stopped. Otherwise continue immediately.
      * The data operation must already have set [dataOp].
      */
-    private fun beginDataStop(status: String, afterStop: () -> Unit) {
+    internal fun beginDataStop(status: String, afterStop: () -> Unit) {
         if (dataOp == null) return
         if (engineActive()) {
             EngineState.phase = "installing"
@@ -870,7 +690,7 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun waitForStopForData(afterStop: () -> Unit, attempt: Int) {
+    internal fun waitForStopForData(afterStop: () -> Unit, attempt: Int) {
         if (dataOp == null || isFinishing) return
         if (EngineState.phase == "stopped") {
             afterStop()
@@ -883,146 +703,12 @@ class SettingsActivity : Activity() {
         handler.postDelayed({ waitForStopForData(afterStop, attempt + 1) }, 250)
     }
 
-    private fun runBackupExport(uri: Uri) {
-        val password = pendingBackupPassword
-        pendingBackupPassword = null
-        Thread({
-            var passwordChars: CharArray? = null
-            try {
-                EngineState.phase = "installing"
-                EngineState.status = if (password != null) "正在加密并备份用户数据…" else "正在备份用户数据…"
-                val output = contentResolver.openOutputStream(uri)
-                    ?: throw IllegalStateException("无法写入所选文件")
-                val info = output.use { out ->
-                    val target = if (password == null) {
-                        out
-                    } else {
-                        val chars = password.toCharArray()
-                        passwordChars = chars
-                        BackupCrypto.encryptingStream(out, chars)
-                    }
-                    DataBackup.export(this, target, UserData.rootDir(this))
-                }
-                val restart = dataOpRestart
-                var message = "用户数据已备份：${info.entries} 个文件、${info.symlinks} 个符号链接"
-                if (info.dereferenced > 0) message += "，已展开 ${info.dereferenced} 个外部链接为文件"
-                if (info.skippedDangling > 0) message += "，跳过 ${info.skippedDangling} 个已失效的外部链接"
-                message += if (password != null) "（已加密，请牢记口令）" else "（未加密，请妥善保管）"
-                finishDataOp(message + if (restart) "，正在启动引擎…" else "")
-            } catch (e: Throwable) {
-                finishDataOp("备份失败：${e.message ?: e.javaClass.simpleName}", true)
-            } finally {
-                passwordChars?.fill('\u0000')
-            }
-        }, "dsh-backup").start()
-    }
 
-    private fun prepareBackupRestore(uri: Uri) {
-        Thread({
-            var temp: File? = null
-            try {
-                EngineState.phase = "installing"
-                EngineState.status = "正在读取备份文件…"
-                temp = SafFiles.copyToTemp(this, uri, "dsh-backup-restore-")
-                val backupFile = temp
-                runOnUiThread {
-                    if (isFinishing || dataOp != OP_RESTORE) {
-                        runCatching { backupFile.delete() }
-                        if (isFinishing) finishDataOp("已取消恢复")
-                        return@runOnUiThread
-                    }
-                    dataOpTemp = backupFile
-                    if (BackupCrypto.isEncrypted(backupFile)) {
-                        promptRestorePassword(backupFile)
-                    } else {
-                        runBackupRestoreFile(backupFile, null)
-                    }
-                }
-            } catch (e: Throwable) {
-                runCatching { temp?.delete() }
-                finishDataOp("恢复失败：${e.message ?: e.javaClass.simpleName}", true)
-            }
-        }, "dsh-backup-copy").start()
-    }
 
-    private fun promptRestorePassword(file: File, errorMessage: String? = null) {
-        if (dataOp != OP_RESTORE) return
-        val input = EditText(this).apply {
-            hint = "备份口令"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine()
-        }
-        val message = buildString {
-            if (errorMessage != null) append(errorMessage).append("\n\n")
-            append("请输入创建此加密备份时设置的口令。口令只用于本次恢复；错误口令不会修改当前数据。")
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("输入备份口令")
-            .setMessage(message)
-            .setView(input)
-            .setPositiveButton("恢复", null)
-            .setNegativeButton("取消") { _, _ -> finishDataOp("已取消恢复") }
-            .setOnCancelListener { if (dataOp == OP_RESTORE) finishDataOp("已取消恢复") }
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val value = input.text.toString()
-                if (value.isEmpty()) {
-                    input.error = "请输入口令"
-                    return@setOnClickListener
-                }
-                input.text?.clear()
-                dialog.dismiss()
-                runBackupRestoreFile(file, value)
-            }
-        }
-        dialog.show()
-    }
 
-    private fun runBackupRestoreFile(file: File, password: String?) {
-        Thread({
-            var decrypted: File? = null
-            try {
-                EngineState.phase = "installing"
-                EngineState.status = if (password != null) "正在解密备份…" else "正在恢复用户数据…"
-                val source = if (password == null) {
-                    file
-                } else {
-                    val chars = password.toCharArray()
-                    try {
-                        val temp = File.createTempFile("dsh-backup-decrypted-", ".zip", cacheDir)
-                        decrypted = temp
-                        BackupCrypto.decryptFile(file, temp, chars)
-                        temp
-                    } finally {
-                        chars.fill('\u0000')
-                    }
-                }
-                EngineState.status = "正在恢复用户数据…"
-                val info = DataBackup.restore(source, UserData.rootDir(this)) { count ->
-                    EngineState.status = "正在恢复用户数据… 已处理 $count 个文件"
-                }
-                UserData.ensureMigrated(this)
-                val restart = dataOpRestart
-                finishDataOp(
-                    "用户数据已恢复：${info.entries} 个文件、${info.symlinks} 个符号链接" +
-                        if (restart) "，正在启动引擎…" else "，点击启动引擎后生效"
-                )
-            } catch (e: BackupCrypto.BackupPasswordException) {
-                runOnUiThread {
-                    if (dataOp == OP_RESTORE && !isFinishing) {
-                        promptRestorePassword(file, "口令错误或备份已损坏，请重试。")
-                    } else {
-                        finishDataOp("恢复失败：${e.message ?: "口令错误"}", true)
-                    }
-                }
-            } catch (e: Throwable) {
-                finishDataOp("恢复失败：${e.message ?: e.javaClass.simpleName}", true)
-            } finally {
-                runCatching { decrypted?.delete() }
-            }
-        }, "dsh-backup-restore").start()
-    }
+
+
+
 
     private fun chooseRuntimePack() {
         if (isDataBusy()) return
@@ -1064,6 +750,7 @@ class SettingsActivity : Activity() {
                         .setMessage(
                             "DSH ${spec.dshVersion} / Node ${spec.nodeVersion} / Ubuntu ${spec.ubuntuVersion}\n" +
                                 "ABI：${spec.abi}\n\n" +
+                                "签名：已验证（内置公钥）\n" +
                                 "将停止引擎并用该 rootfs 替换当前运行时；用户数据不变。\n" +
                                 "本次只更新 rootfs（Node/DSH/Ubuntu），PRoot 原生库仍随 APK；如果导入失败会自动回滚到旧运行时。\n\n" +
                                 "请只导入来自可信来源的运行时包。继续吗？"
@@ -1136,7 +823,7 @@ class SettingsActivity : Activity() {
     }
 
     /** End a data operation, clean its temp file and restart the engine if it was running. */
-    private fun finishDataOp(message: String, error: Boolean = false) {
+    internal fun finishDataOp(message: String, error: Boolean = false) {
         val restart = dataOpRestart
         val temp = dataOpTemp
         dataOp = null
@@ -1158,56 +845,11 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun readControlLog(): String {
-        val file = File(File(filesDir, "logs"), "control.log")
-        return if (file.isFile) runCatching { file.readText() }.getOrDefault("") else ""
-    }
 
-    private fun chooseControlLogTarget() {
-        try {
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TITLE, "dsh-lite-control-log-$stamp.txt")
-            }
-            startActivityForResult(intent, REQUEST_EXPORT_CONTROL_LOG)
-        } catch (e: Exception) {
-            Toast.makeText(this, "无法打开文件选择器：${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
 
-    private fun readLog(): String {
-        val file = File(File(filesDir, "logs"), "dsh.log")
-        if (!file.isFile) return ""
-        return runCatching { file.readText().takeLast(12000) }.getOrDefault("")
-    }
 
-    private fun showLogDialog() {
-        val text = readLog().ifBlank { "（暂无日志）" }
-        AlertDialog.Builder(this)
-            .setTitle("运行日志")
-            .setMessage(text)
-            .setPositiveButton("关闭", null)
-            .setNeutralButton("复制") { _, _ -> copyLog(text) }
-            .setNegativeButton("分享") { _, _ -> shareLog(text) }
-            .show()
-    }
 
-    private fun copyLog(text: String) {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("DSH Lite log", text))
-        Toast.makeText(this, "日志已复制", Toast.LENGTH_SHORT).show()
-    }
 
-    private fun shareLog(text: String) {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        runCatching { startActivity(Intent.createChooser(send, "分享日志")) }
-            .onFailure { Toast.makeText(this, "无法打开分享", Toast.LENGTH_SHORT).show() }
-    }
 
     @SuppressLint("BatteryLife")
     private fun openBatterySettings() {
@@ -1301,322 +943,23 @@ class SettingsActivity : Activity() {
             .show()
     }
 
-    private fun showControlLogDialog() {
-        val file = File(File(filesDir, "logs"), "control.log")
-        val text = if (file.isFile) runCatching { file.readText().takeLast(12000) }.getOrDefault("") else ""
-        AlertDialog.Builder(this)
-            .setTitle("操控审计日志")
-            .setMessage(text.ifBlank { "（暂无操控记录）" })
-            .setPositiveButton("关闭", null)
-            .setNeutralButton("复制") { _, _ -> copyLog(text) }
-            .setNegativeButton("分享") { _, _ -> shareLog(text) }
-            .show()
-    }
 
     // ---- data permissions ----
 
-    private fun onPermissionClicked(item: DataPermissions.Item) {
-        when (item.key) {
-            DataPermissions.KEY_CLIPBOARD -> AlertDialog.Builder(this)
-                .setTitle(item.label)
-                .setMessage(item.what + "\n\n" + item.explanation)
-                .setPositiveButton("知道了", null)
-                .show()
-            DataPermissions.KEY_NOTIFICATIONS ->
-                handleSpecialAccess(item, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-            DataPermissions.KEY_USAGE ->
-                handleSpecialAccess(item, Settings.ACTION_USAGE_ACCESS_SETTINGS)
-            DataPermissions.KEY_SHARED_FILES -> handleSharedFiles(item)
-            DataPermissions.KEY_ACCESSIBILITY -> handleAccessibility(item)
-            DataPermissions.KEY_OVERLAY -> handleOverlayPermission(item)
-            else -> handleRuntimePermission(item)
-        }
-    }
 
-    private fun handleOverlayPermission(item: DataPermissions.Item) {
-        if (DataPermissions.isGranted(this, item.key)) {
-            AlertDialog.Builder(this)
-                .setTitle("${item.label}：已开启")
-                .setMessage("如需关闭，可在接下来的系统页面中撤销。")
-                .setPositiveButton("打开系统设置") { _, _ -> openOverlaySettings() }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("开启「${item.label}」")
-            .setMessage(item.explanation)
-            .setPositiveButton("去开启") { _, _ -> openOverlaySettings() }
-            .setNegativeButton("取消", null)
-            .show()
-    }
 
-    private fun handleAccessibility(item: DataPermissions.Item) {
-        val granted = DataPermissions.isGranted(this, item.key)
-        val connected = DshAccessibilityService.isConnected()
-        val vivoNote = if (DeviceHints.shouldShowVivoA11yGuide(Build.MANUFACTURER, Build.VERSION.SDK_INT)) {
-            "\n\nvivo / Android 17 提示：手动开启可能在离开设置页或应用退到后台时被系统清空。" +
-                "请直接启用“自动恢复无障碍”并授予 WRITE_SECURE_SETTINGS（可用 ADB 命令或 Shizuku），然后保持引擎运行。"
-        } else {
-            ""
-        }
-        if (!granted) {
-            AlertDialog.Builder(this)
-                .setTitle("开启「${item.label}」")
-                .setMessage(item.explanation +
-                    "\n\n提示：Android 13+ 侧载安装如果无障碍开关是灰色的或被自动弹回，请到 应用信息 → 右上角菜单 → 允许受限设置。\n" +
-                    "vivo/iQOO：还需允许自启动、允许后台高耗电、忽略电池优化，并在最近任务锁定。" + vivoNote)
-                .setPositiveButton("去开启") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
-                .setNeutralButton("打开应用信息") { _, _ -> openAppDetailsSettings() }
-                .setNegativeButton("诊断") { _, _ -> showAccessibilityDiagnostics() }
-                .show()
-            return
-        }
-        if (!connected) {
-            AlertDialog.Builder(this)
-                .setTitle("无障碍已启用，但服务未连接")
-                .setMessage("系统设置里已列出服务，但它尚未连接到 App。可能原因：\n\n" +
-                    "· 系统刚开启还在绑定，稍等几秒再看\n" +
-                    "· 服务被 ROM 后台清理（vivo/iQOO 常见）\n" +
-                    "· 无障碍服务被厂商安全策略/限制名单拦截\n\n" +
-                    "建议：在系统无障碍设置里关闭再开启一次；允许自启动 / 后台高耗电 / 忽略电池优化并锁定最近任务；查看诊断日志确认是否连接过。")
-                .setPositiveButton("打开无障碍设置") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
-                .setNeutralButton("自启动/后台设置") { _, _ -> OemSettings.openAutoStart(this) }
-                .setNegativeButton("诊断") { _, _ -> showAccessibilityDiagnostics() }
-                .show()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("${item.label}：已连接")
-            .setMessage(
-                "无障碍服务已连接，可返回测试 current_app / ui_dump。\n\n" +
-                    "如之后出现自动关闭，请检查自启动、后台高耗电与电池优化设置。\n\n" +
-                    "也可在本页下方开启“自动恢复无障碍”（需要一次性授予 WRITE_SECURE_SETTINGS，可通过 Shizuku 或 ADB），" +
-                    "系统移除后会写回并在打开 App 时自动重绑。"
-            )
-            .setPositiveButton("打开无障碍设置") { _, _ -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
-            .setNeutralButton("自启动/后台设置") { _, _ -> OemSettings.openAutoStart(this) }
-            .setNegativeButton("诊断") { _, _ -> showAccessibilityDiagnostics() }
-            .show()
-    }
 
-    private fun accessibilityDiagnosticsText(): String {
-        val enabledList = Settings.Secure.getString(contentResolver, "enabled_accessibility_services") ?: "(null)"
-        val enabledFlag = Settings.Secure.getInt(contentResolver, "accessibility_enabled", 0)
-        val am = getSystemService(AccessibilityManager::class.java)
-        val log = File(File(filesDir, "logs"), "accessibility.log")
-        val tail = if (log.isFile) runCatching { log.readText().takeLast(4000) }.getOrDefault("") else ""
-        return buildString {
-            append("系统 accessibility_enabled：$enabledFlag\n")
-            append("系统 enabled_accessibility_services：$enabledList\n")
-            append("DSH 服务是否在系统列表中（兼容全/短格式）：${DshAccessibilityService.inSettingsList(this@SettingsActivity)}\n")
-            append("AccessibilityManager 已启用列表包含本服务：${DshAccessibilityService.reportedByManager(this@SettingsActivity)}\n")
-            append("DSH 服务是否已连接：${DshAccessibilityService.isConnected()}\n")
-            append("综合判断是否已启用：${DshAccessibilityService.isEnabled(this@SettingsActivity)}\n")
-            append("AccessibilityManager.isEnabled：${am?.isEnabled == true}\n")
-            val managerIds = runCatching {
-                am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                    ?.joinToString("; ") { it.id ?: "?" } ?: ""
-            }.getOrDefault("")
-            append("AccessibilityManager 已启用服务：${managerIds.ifBlank { "(空)" }}\n")
-            append("App 版本：${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"}\n")
-            val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-            append("构建类型：${if (debuggable) "debug（可调试）" else "release（不可调试）"}\n")
-            append("受限设置状态：${restrictedSettingsLabel()}\n")
-            append("设备：${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n\n")
-            append("accessibility.log 末尾：\n")
-            append(tail.ifBlank { "（暂无日志）" })
-        }
-    }
 
-    private fun restrictedSettingsLabel(): String {
-        if (Build.VERSION.SDK_INT < 33) return "不适用（Android 13 以下）"
-        val ops = getSystemService(AppOpsManager::class.java) ?: return "无法读取（无 AppOps）"
-        fun read(block: () -> Int): Int? = runCatching(block).getOrNull()
-        val mode = read {
-            ops.unsafeCheckOpRawNoThrow("android:access_restricted_settings", Process.myUid(), packageName)
-        } ?: read {
-            ops.unsafeCheckOpRawNoThrow("access_restricted_settings", Process.myUid(), packageName)
-        } ?: read {
-            ops.unsafeCheckOpNoThrow("android:access_restricted_settings", Process.myUid(), packageName)
-        } ?: read {
-            ops.unsafeCheckOpNoThrow("ACCESS_RESTRICTED_SETTINGS", Process.myUid(), packageName)
-        }
-        val source = runCatching {
-            packageManager.getInstallSourceInfo(packageName).packageSource
-        }.getOrNull()
-        val sourceText = when (source) {
-            1 -> "1(其他来源)"
-            2 -> "2(应用商店)"
-            3 -> "3(本地文件)"
-            4 -> "4(下载文件/侧载)"
-            else -> source?.toString() ?: "?"
-        }
-        val state = when (mode) {
-            AppOpsManager.MODE_ALLOWED -> "已允许（不再受限）"
-            AppOpsManager.MODE_ERRORED -> "受限（需点一次无障碍开关触发提示，再到应用信息⋮允许受限设置）"
-            AppOpsManager.MODE_IGNORED -> "已确认受限提示（需到应用信息⋮允许受限设置）"
-            AppOpsManager.MODE_DEFAULT -> "由安装来源决定（本地/下载来源需允许受限设置）"
-            else -> "未知（mode=$mode）"
-        }
-        val hint = if (source == 3 || source == 4) "（侧载/下载来源：默认需要允许受限设置）" else ""
-        return "$state / packageSource=$sourceText$hint" +
-            if (mode == null) " / AppOps 读取失败（无权限；请手动在应用信息⋮检查“允许受限设置”）" else ""
-    }
 
-    private fun showAccessibilityDiagnostics() {
-        val text = accessibilityDiagnosticsText()
-        AlertDialog.Builder(this)
-            .setTitle("无障碍诊断")
-            .setMessage(text)
-            .setPositiveButton("关闭", null)
-            .setNeutralButton("复制") { _, _ -> copyLog(text) }
-            .setNegativeButton("刷新") { _, _ -> showAccessibilityDiagnostics() }
-            .show()
-    }
 
-    private fun openOverlaySettings() {
-        runCatching {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        }.onFailure { Toast.makeText(this, "无法打开悬浮窗权限设置", Toast.LENGTH_SHORT).show() }
-    }
 
-    private fun handleRuntimePermission(item: DataPermissions.Item) {
-        if (DataPermissions.isGranted(this, item.key)) {
-            if (item.key == DataPermissions.KEY_APP_NOTIFICATIONS) {
-                AlertDialog.Builder(this)
-                    .setTitle("${item.label}：已开启")
-                    .setMessage("如需关闭提醒通知，可在接下来的系统通知设置中操作。")
-                    .setPositiveButton("打开应用通知设置") { _, _ -> openAppNotificationSettings() }
-                    .setNegativeButton("取消", null)
-                    .show()
-                return
-            }
-            AlertDialog.Builder(this)
-                .setTitle("${item.label}：已授权")
-                .setMessage("如需撤销，请在系统应用权限设置中关闭该权限。撤销后工具会立即无法读取相应数据。")
-                .setPositiveButton("打开应用设置") { _, _ -> openAppDetailsSettings() }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
-        if (item.key == DataPermissions.KEY_APP_NOTIFICATIONS) {
-            AlertDialog.Builder(this)
-                .setTitle("开启应用通知")
-                .setMessage("请允许 DSH Lite 发送通知：工具因缺少授权无法读取数据时会发一条本地提醒，同时显示引擎的前台服务通知。\n\n在接下来的系统页面中打开“All DSH Lite notifications”（或“允许通知”）。\n\n如果开关是灰色的，请到 应用信息 → 右上角菜单 → 允许受限设置 后再试。")
-                .setPositiveButton("打开通知设置") { _, _ -> openAppNotificationSettings() }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("授权「${item.label}」")
-            .setMessage(item.explanation)
-            .setPositiveButton("继续授权") { _, _ ->
-                pendingRuntimePermission = item.key
-                requestPermissions(item.permissions.toTypedArray(), REQUEST_RUNTIME_PERMISSION)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
 
-    private fun handleSpecialAccess(item: DataPermissions.Item, action: String) {
-        val granted = DataPermissions.isGranted(this, item.key)
-        val extra = when (item.key) {
-            DataPermissions.KEY_NOTIFICATIONS ->
-                "\n\n提示：Android 13+ 上，侧载安装的 App 如果系统设置里的开关是灰色的，需要先到 应用信息 → 右上角菜单 → 允许受限设置，再回来开启。"
-            DataPermissions.KEY_ACCESSIBILITY ->
-                "\n\n提示：Android 13+ 上，侧载安装的 App 如果无障碍列表里的开关是灰色的，需要先到 应用信息 → 右上角菜单 → 允许受限设置，再回来开启。"
-            else -> ""
-        }
-        if (granted) {
-            AlertDialog.Builder(this)
-                .setTitle("${item.label}：已开启")
-                .setMessage("如需关闭或重新设置，请在接下来的系统页面中操作。")
-                .setPositiveButton("打开系统设置") { _, _ -> openSystemSettings(action) }
-                .setNegativeButton("取消", null)
-                .show()
-        } else {
-            AlertDialog.Builder(this)
-                .setTitle("开启「${item.label}」")
-                .setMessage(item.explanation + extra)
-                .setPositiveButton("去开启") { _, _ -> openSystemSettings(action) }
-                .setNegativeButton("取消", null)
-                .show()
-        }
-    }
 
-    private fun openSystemSettings(action: String) {
-        runCatching { startActivity(Intent(action)) }
-            .onFailure { Toast.makeText(this, "无法打开系统设置页", Toast.LENGTH_SHORT).show() }
-    }
 
-    private fun openAppDetailsSettings() {
-        runCatching {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }.onFailure { Toast.makeText(this, "无法打开应用设置", Toast.LENGTH_SHORT).show() }
-    }
 
-    private fun openAppNotificationSettings() {
-        runCatching {
-            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            startActivity(intent)
-        }.onFailure { Toast.makeText(this, "无法打开应用通知设置", Toast.LENGTH_SHORT).show() }
-    }
 
-    private fun handleSharedFiles(item: DataPermissions.Item) {
-        val uri = SharedFiles.treeUri(this)
-        if (uri == null) {
-            AlertDialog.Builder(this)
-                .setTitle("选择可读目录")
-                .setMessage(item.explanation)
-                .setPositiveButton("选择目录") { _, _ -> openTreePicker() }
-                .setNegativeButton("取消", null)
-                .show()
-            return
-        }
-        val name = SharedFiles.displayName(this) ?: uri.toString()
-        AlertDialog.Builder(this)
-            .setTitle("共享文件目录：$name")
-            .setMessage("工具只能读取该目录内的文件（只读），不能写入、删除或修改。你可以更换目录或清除授权。")
-            .setPositiveButton("更换目录") { _, _ -> openTreePicker() }
-            .setNeutralButton("清除授权") { _, _ ->
-                SharedFiles.clearTree(this)
-                refreshState()
-                Toast.makeText(this, "已清除目录授权", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
 
-    private fun openTreePicker() {
-        try {
-            startActivityForResult(
-                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                ),
-                REQUEST_OPEN_TREE,
-            )
-        } catch (_: Exception) {
-            Toast.makeText(this, "无法打开目录选择器", Toast.LENGTH_SHORT).show()
-        }
-    }
 
-    private fun focusPermissionFromIntent(intent: Intent?) {
-        val key = intent?.getStringExtra(EXTRA_FOCUS_PERMISSION) ?: return
-        intent.removeExtra(EXTRA_FOCUS_PERMISSION)
-        val button = permissionButtons[key] ?: return
-        scrollView.post {
-            if (isFinishing) return@post
-            scrollView.smoothScrollTo(0, (button.top - dp(80)).coerceAtLeast(0))
-        }
-        val accent = if (darkTheme) Color.parseColor("#B39DDB") else Color.parseColor("#6750A4")
-        button.setTextColor(accent)
-        handler.postDelayed({
-            if (!isFinishing) button.setTextColor(if (darkTheme) DARK_TEXT else LIGHT_TEXT)
-        }, 2500)
-    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -1694,6 +1037,27 @@ class SettingsActivity : Activity() {
                 val uri = data?.data ?: return
                 prepareRuntimePack(uri)
             }
+            REQUEST_IMPORT_WORKSPACE -> {
+                if (resultCode != RESULT_OK) {
+                    Toast.makeText(this, "已取消导入工作区", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                startWorkspaceImport(selectedUris(data))
+            }
+            REQUEST_EXPORT_WORKSPACE -> {
+                if (resultCode != RESULT_OK) {
+                    Toast.makeText(this, "已取消导出工作区", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val tree = data?.data ?: return
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        tree,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                }
+                startWorkspaceExport(tree)
+            }
             REQUEST_EXPORT_CONTROL_LOG -> {
                 if (resultCode != RESULT_OK) return
                 val uri = data?.data ?: return
@@ -1729,20 +1093,22 @@ class SettingsActivity : Activity() {
 
     companion object {
         const val EXTRA_FOCUS_PERMISSION = "focus_permission"
-        private const val REQUEST_RUNTIME_PERMISSION = 1001
-        private const val REQUEST_OPEN_TREE = 1002
-        private const val REQUEST_EXPORT_BACKUP = 1003
-        private const val REQUEST_IMPORT_BACKUP = 1004
-        private const val REQUEST_IMPORT_RUNTIME = 1005
-        private const val REQUEST_EXPORT_CONTROL_LOG = 1006
-        private const val OP_BACKUP = "backup"
-        private const val OP_RESTORE = "restore"
-        private const val OP_RUNTIME = "runtime"
+        internal const val REQUEST_RUNTIME_PERMISSION = 1001
+        internal const val REQUEST_OPEN_TREE = 1002
+        internal const val REQUEST_EXPORT_BACKUP = 1003
+        internal const val REQUEST_IMPORT_BACKUP = 1004
+        internal const val REQUEST_IMPORT_RUNTIME = 1005
+        internal const val REQUEST_EXPORT_CONTROL_LOG = 1006
+        internal const val REQUEST_IMPORT_WORKSPACE = 1007
+        internal const val REQUEST_EXPORT_WORKSPACE = 1008
+        internal const val OP_BACKUP = "backup"
+        internal const val OP_RESTORE = "restore"
+        internal const val OP_RUNTIME = "runtime"
         private val DARK_BG = Color.parseColor("#111318")
-        private val DARK_TEXT = Color.parseColor("#E6E8EC")
+        internal val DARK_TEXT = Color.parseColor("#E6E8EC")
         private val DARK_SUBTEXT = Color.parseColor("#A0A8B5")
         private val LIGHT_BG = Color.WHITE
-        private val LIGHT_TEXT = Color.BLACK
+        internal val LIGHT_TEXT = Color.BLACK
         private val LIGHT_SUBTEXT = Color.parseColor("#444444")
     }
 }

@@ -216,12 +216,14 @@ object DeviceTools {
 
             DeviceTool(
                 "tap",
-                "在屏幕像素坐标点击一次。需要无障碍、手机操控总开关和悬浮确认窗，每次调用都会在手机上弹窗由用户确认；不允许操控 DSH Lite 自身界面，敏感界面会被拦截。x/y 为屏幕像素坐标，可从 ui_dump 的 bounds 取得。",
+                "点击一次。可用 x/y 屏幕像素坐标（从 ui_dump 的 bounds 取得），也可提供 text / content_desc / view_id 让无障碍树查找唯一的可见节点并点击其中心。文本和描述优先精确匹配，无精确匹配时接受唯一的包含匹配；匹配多个会报错。需要无障碍、手机操控总开关和悬浮确认窗，每次调用都会在手机上弹窗由用户确认；不允许操控 DSH Lite 自身界面，敏感界面会被拦截。",
                 schema(
                     JSONObject()
                         .put("x", prop("integer", "屏幕像素 x 坐标"))
-                        .put("y", prop("integer", "屏幕像素 y 坐标")),
-                    required = listOf("x", "y"),
+                        .put("y", prop("integer", "屏幕像素 y 坐标"))
+                        .put("text", prop("string", "可选：要点击的节点可见文本"))
+                        .put("view_id", prop("string", "可选：资源 ID（可用 ui_dump 的 include_view_ids 查看）"))
+                        .put("content_desc", prop("string", "可选：节点 content-desc")),
                 ),
             ) { args -> ControlTools.tap(context, args) },
 
@@ -241,7 +243,7 @@ object DeviceTools {
 
             DeviceTool(
                 "input_text",
-                "向当前获得输入焦点的可编辑输入框写入文本（默认替换原文本，append=true 时追加）。需要无障碍、手机操控总开关和悬浮确认窗；每次都会在手机上弹窗确认并显示文本摘要；不能写入密码框；敏感界面会被拦截。",
+                "向当前获得输入焦点的可编辑输入框写入文本（默认替换原文本，append=true 时追加）。需要无障碍、手机操控总开关和悬浮确认窗；每次都会在手机上弹窗确认并显示文本摘要；不能写入密码框；敏感界面会被拦截。优先使用 ACTION_SET_TEXT，失败时会临时使用剪贴板粘贴兜底并尽量恢复原剪贴板。",
                 schema(
                     JSONObject()
                         .put("text", prop("string", "要写入的文本"))

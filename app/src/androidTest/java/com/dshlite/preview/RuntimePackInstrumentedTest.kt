@@ -20,6 +20,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -30,6 +35,11 @@ class RuntimePackInstrumentedTest {
     private lateinit var parent: File
     private lateinit var fake: Context
     private val abi = RuntimeInstaller.detectAbi()
+    private val signingKey: KeyPair by lazy {
+        KeyPairGenerator.getInstance("EC").apply {
+            initialize(ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+    }
 
     @Before
     fun setUp() {
@@ -78,6 +88,7 @@ class RuntimePackInstrumentedTest {
         label: String,
         rootfs: ByteArray,
         corruptHash: Boolean = false,
+        signed: Boolean = true,
     ): Pair<File, RuntimeSpec> {
         val spec = RuntimeSpec(
             schema = 1,
@@ -91,11 +102,21 @@ class RuntimePackInstrumentedTest {
             rootfsSha256 = if (corruptHash) "0".repeat(64) else sha256(rootfs),
             rootfsBytes = rootfs.size.toLong(),
         )
+        val manifestBytes = spec.toJson().toByteArray()
         val zipFile = File(parent, "pack-$label.zip")
         ZipOutputStream(zipFile.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
-            zip.write(spec.toJson().toByteArray())
+            zip.write(manifestBytes)
             zip.closeEntry()
+            if (signed) {
+                val signer = Signature.getInstance("SHA256withECDSA")
+                signer.initSign(signingKey.private)
+                signer.update(manifestBytes)
+                val signature = Base64.getEncoder().encodeToString(signer.sign())
+                zip.putNextEntry(ZipEntry(RuntimeSignature.SIGNATURE_ENTRY))
+                zip.write(signature.toByteArray(Charsets.US_ASCII))
+                zip.closeEntry()
+            }
             zip.putNextEntry(ZipEntry(spec.rootfs))
             zip.write(rootfs)
             zip.closeEntry()
@@ -136,7 +157,7 @@ class RuntimePackInstrumentedTest {
         Files.createSymbolicLink(userLink.toPath(), oldTarget.toPath())
 
         val (goodZip, goodSpec) = createPack("good", rootfs)
-        val installed = RuntimeInstaller.importRuntimeZip(fake, goodZip, {})
+        val installed = RuntimeInstaller.importRuntimeZip(fake, goodZip, {}, signingKey.public)
         assertEquals("good", installed.dshVersion)
         assertEquals(goodSpec, RuntimeInstaller.currentSpec(fake))
         assertTrue(RuntimeInstaller.isReady(fake))
@@ -148,7 +169,7 @@ class RuntimePackInstrumentedTest {
 
         val (badZip, _) = createPack("bad", rootfs, corruptHash = true)
         try {
-            RuntimeInstaller.importRuntimeZip(fake, badZip, {})
+            RuntimeInstaller.importRuntimeZip(fake, badZip, {}, signingKey.public)
             fail("corrupted pack should be rejected")
         } catch (_: Exception) {
             // expected
@@ -157,11 +178,24 @@ class RuntimePackInstrumentedTest {
         assertTrue(RuntimeInstaller.isReady(fake))
         assertTrue(File(RuntimeInstaller.rootfsDir(fake), "usr/local/bin/dsh").isFile)
 
-        val pack = RuntimePack.open(goodZip, abi).use { opened ->
+        val pack = RuntimePack.open(goodZip, abi, signingKey.public).use { opened ->
             assertEquals("good", opened.spec.dshVersion)
             assertTrue(opened.verifyRootfs())
             opened.spec
         }
         assertEquals("good", pack.dshVersion)
+    }
+
+    @Test
+    fun rejectsUnsignedRuntimePack() {
+        val (unsignedZip, _) = createPack("unsigned", tarXz(), signed = false)
+        var rejected = false
+        try {
+            RuntimePack.open(unsignedZip, abi, signingKey.public)
+        } catch (e: IllegalArgumentException) {
+            rejected = true
+            assertTrue(e.message.orEmpty().contains("签名"))
+        }
+        assertTrue(rejected)
     }
 }

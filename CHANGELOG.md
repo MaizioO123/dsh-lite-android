@@ -1,5 +1,23 @@
 # 更新日志
 
+## [0.12.0] - 2026-12-30
+
+### 新增
+- **工作区文件导入 / 导出**：设置页新增“导入文件到工作区（SAF）”与“导出工作区文件（SAF）”。导入支持多文件，同名自动追加 `-1`、`-2`，从不覆盖；导出把 `/root/workspace` 的普通文件与目录写入所选目录下新建的 `dsh-lite-workspace-<时间戳>` 文件夹，跳过符号链接，不把工作区外内容带到共享存储。
+- **Android 分享入口**：DSH Lite 作为系统分享目标（`ACTION_SEND` / `ACTION_SEND_MULTIPLE`，支持文本与任意文件 type）。分享内容保存到 `files/userdata/workspace/Inbox`（文本保存为 `shared-<时间戳>.txt`），随后打开 App；无需先启动引擎。分享入口为 `ShareImportActivity`。
+- **备份预览与选择性恢复**：选择备份并在需要时输入口令后，先显示创建时间、App 版本、文件/目录数、登录设置文件数（是否含凭据）、工作区文件数与会话文件数，再选择“全部恢复 / 仅恢复登录与设置 / 仅恢复工作区”。仅登录与设置替换 `.credentials.yaml`、`.anonymous-user-id` 和 `profiles/`；仅工作区只替换 `workspace/`；未选数据保持不变。选择性恢复以当前数据（硬链接优先）为底、叠加所选范围后原子切换，失败/中断仍回滚。
+- **运行时更新包签名**：ZIP 增加 `manifest.sig`，为 `manifest.json` 原始字节的 ECDSA P-256 / SHA-256 签名。App 内置公钥（SPKI 指纹 `abaeb1c057283efe0ef61063eb848c6c24a206c9b492f871fc12118f58005b1f`）；导入前先验签再校验 rootfs SHA-256/大小。0.12.0 起**未签名包或签名不匹配的包会被拒绝**；Release 附带用本地私钥重新签名的运行时包。`runtime/make-pack.sh` 默认从 `RUNTIME_SIGNING_KEY` 或 `~/.config/dsh-lite/runtime-signing-key.pem` 读取签名私钥。
+- **手机操控辅助**：
+  - `tap` 除 x/y 外支持 `text`、`view_id`、`content_desc` 查找唯一的可见节点并点击其中心；文本/描述优先精确匹配，无精确匹配时接受唯一包含匹配，多个匹配会报错；仍走原有总开关、逐次确认、敏感界面拦截与审计。
+  - `input_text` 在 `ACTION_SET_TEXT` 失败时回退到“临时设置剪贴板 → 聚焦 → `ACTION_PASTE`”，确认框明确说明；可读时恢复原剪贴板，否则清空，避免输入文本残留。
+- **设置页拆分**：`SettingsActivity` 从 1969 行降到约 1114 行；用户数据/工作区、日志、数据权限/无障碍分别抽到 `SettingsUserData.kt`、`SettingsLogs.kt`、`SettingsPermissions.kt`（同包扩展函数），生命周期与运行时操作保留在 Activity。
+- **CI 优化**：`Build APK` 缓存 `runtime-out/arm64-v8a` 与 `runtime-out/x86_64`（key 含 `runtime/**` 哈希），缓存命中跳过运行时重建；新增 `scripts/emulator-smoke.sh` 与 `Emulator Smoke` workflow（release published / 手动 tag），在 Android 15 x86_64 模拟器安装 x64 Release APK，检查 DshService 前台与 127.0.0.1:3080 监听。
+
+### 测试与验证
+- JVM 单测 63 个（新增 `RuntimeSignatureTest` 共 4 个：验签、篡改/错误 key 拒绝、内置公钥、生产 arm64 签名 fixture）；仪器测试 13 个（新增选择性恢复、工作区导入/分享文本/分享文件、签名运行时包；签名测试包含未签名包拒绝）。
+- 模拟器 UI 实测：工作区导入文件落盘、导出到 SAF 新目录成功（含子目录 Inbox）；系统分享文本保存到 Inbox；备份加密文件进入预览对话框，修复了“长 message + 单选项列表”不显示选项的问题（改为自定义 ScrollView + RadioGroup），仅恢复登录与设置后工作区保持不变。
+- 签名运行时包已用 `openssl` 与 App 内置公钥 fixture 验证。
+
 ## [0.11.0] - 2026-12-30
 
 ### 新增

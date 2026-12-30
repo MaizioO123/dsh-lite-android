@@ -162,4 +162,48 @@ class DataBackupInstrumentedTest {
         }
         assertTrue(wrongRejected)
     }
+
+    @Test
+    fun selectiveRestoreKeepsUnselectedUserData() {
+        val backupRoot = File(parent, "selective-backup-source")
+        val backupDsh = File(backupRoot, "dsh").apply { mkdirs() }
+        File(backupDsh, ".credentials.yaml").writeText("backup credentials")
+        File(backupDsh, "profiles/web").apply { mkdirs() }
+        File(backupDsh, "profiles/web/cordis.patch.yml").writeText("backup profile")
+        File(backupDsh, "sessions").apply { mkdirs() }
+        File(backupDsh, "sessions/backup-session.txt").writeText("backup session")
+        File(backupRoot, "workspace").apply { mkdirs() }
+        File(backupRoot, "workspace/backup-workspace.txt").writeText("backup workspace")
+        val zipFile = File(parent, "selective-backup.zip")
+        zipFile.outputStream().use { DataBackup.export(context, it, backupRoot) }
+
+        val liveRoot = File(parent, "selective-live")
+        val liveDsh = File(liveRoot, "dsh").apply { mkdirs() }
+        File(liveDsh, ".credentials.yaml").writeText("current credentials")
+        File(liveDsh, "profiles/web").apply { mkdirs() }
+        File(liveDsh, "profiles/web/cordis.patch.yml").writeText("current profile")
+        File(liveDsh, "sessions").apply { mkdirs() }
+        File(liveDsh, "sessions/current-session.txt").writeText("current session")
+        File(liveDsh, "unrelated.txt").writeText("current unrelated")
+        File(liveRoot, "workspace").apply { mkdirs() }
+        File(liveRoot, "workspace/current-workspace.txt").writeText("current workspace")
+
+        val settingsRestore = DataBackup.restoreScoped(
+            zipFile, liveRoot, DataBackup.RestoreScope.SETTINGS_LOGIN,
+        )
+        assertEquals(2, settingsRestore.entries)
+        assertEquals("backup credentials", File(liveRoot, "dsh/.credentials.yaml").readText())
+        assertEquals("backup profile", File(liveRoot, "dsh/profiles/web/cordis.patch.yml").readText())
+        assertEquals("current session", File(liveRoot, "dsh/sessions/current-session.txt").readText())
+        assertEquals("current unrelated", File(liveRoot, "dsh/unrelated.txt").readText())
+        assertEquals("current workspace", File(liveRoot, "workspace/current-workspace.txt").readText())
+        assertFalse(File(liveRoot, "dsh/sessions/backup-session.txt").exists())
+        assertFalse(File(liveRoot, "workspace/backup-workspace.txt").exists())
+
+        DataBackup.restoreScoped(zipFile, liveRoot, DataBackup.RestoreScope.WORKSPACE)
+        assertEquals("backup workspace", File(liveRoot, "workspace/backup-workspace.txt").readText())
+        assertFalse(File(liveRoot, "workspace/current-workspace.txt").exists())
+        assertEquals("backup credentials", File(liveRoot, "dsh/.credentials.yaml").readText())
+        assertEquals("current session", File(liveRoot, "dsh/sessions/current-session.txt").readText())
+    }
 }
