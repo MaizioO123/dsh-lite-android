@@ -164,7 +164,7 @@ bash runtime/make-pack.sh
 
 # 编译 APK
 ./gradlew :app:assembleArm64Debug :app:assembleX64Debug</pre>
-  <p>GitHub Actions 会在 push 到 <code>main</code> 时自动重建运行时并上传 debug APK artifact。签名密钥不进仓库，本地用 <code>app/keystore.properties</code> 配置。</p>
+  <p>GitHub Actions 会在 push 到 <code>main</code> 时运行 version-check / unit-test / lint，并缓存 <code>runtime-out</code>（按 <code>runtime/**</code> 哈希，命中时跳过运行时重建），再构建并上传 debug APK artifact。签名密钥不进仓库，本地用 <code>app/keystore.properties</code> 配置。</p>
 
   <h2>路线图</h2>
   <ul>
