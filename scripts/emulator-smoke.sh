@@ -28,23 +28,49 @@ adb shell wm dismiss-keyguard || true
 adb shell am start -n com.dshlite.preview/.MainActivity
 
 ready=0
-# Software-emulated (TCG) CI runners can need several minutes for the first
-# runtime extraction and engine start; allow up to 10 minutes.
-for _ in $(seq 1 120); do
-  sleep 5
-  services="$(adb shell dumpsys activity services com.dshlite.preview 2>/dev/null || true)"
-  port="$(adb shell "cat /proc/net/tcp 2>/dev/null | grep -i ':0C08 ' || true")"
-  if printf '%s\n' "$services" | grep -q 'DshService' &&
-     printf '%s\n' "$services" | grep -q 'isForeground=true' &&
-     printf '%s\n' "$port" | grep -q ':0C08'; then
-    ready=1
-    break
+# Software-emulated (TCG) CI runners can need tens of minutes for the first
+# runtime extraction. Polling only the small network table keeps the emulator
+# CPU available for extraction; this allows up to 35 minutes.
+port_line=''
+for attempt in $(seq 1 140); do
+  sleep 15
+  port_line="$(adb shell "cat /proc/net/tcp 2>/dev/null | grep -i ':0C08 ' || true" || true)"
+  if [ -n "$port_line" ]; then
+    services="$(adb shell dumpsys activity services com.dshlite.preview 2>/dev/null || true)"
+    if printf '%s\n' "$services" | grep -q 'DshService' &&
+       printf '%s\n' "$services" | grep -q 'isForeground=true'; then
+      ready=1
+      break
+    fi
+  fi
+  if [ $((attempt % 12)) -eq 0 ]; then
+    echo "waiting for engine after $((attempt * 15))s (limit $((140 * 15))s)"
   fi
 done
 
+dump_diagnostics() {
+  echo "=== smoke diagnostics ==="
+  adb shell dumpsys activity services com.dshlite.preview 2>/dev/null |
+    grep -E 'DshService|isForeground=' | head -20 || true
+  echo "--- port 3080"
+  printf '%s\n' "$port_line"
+  # AOSP "default" emulator images are userdebug, while the release APK is
+  # deliberately not debuggable. Root adbd only for diagnostics after failure.
+  adb root >/dev/null 2>&1 || true
+  adb wait-for-device >/dev/null 2>&1 || true
+  echo "--- extract.log"
+  adb shell "tail -n 40 /data/data/com.dshlite.preview/files/logs/extract.log 2>/dev/null" || true
+  echo "--- dsh.log"
+  adb shell "tail -n 80 /data/data/com.dshlite.preview/files/logs/dsh.log 2>/dev/null" || true
+  echo "--- logcat"
+  adb logcat -d -t 500 2>/dev/null | tail -120 || true
+}
+
 if [ "$ready" -ne 1 ]; then
   echo "smoke test failed: engine service or port 3080 not ready" >&2
-  adb logcat -d -t 500 2>/dev/null | tail -120 >&2 || true
+  {
+    dump_diagnostics
+  } 2>&1 | tee smoke-diagnostics.txt >&2
   exit 1
 fi
 

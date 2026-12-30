@@ -16,7 +16,7 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       # GitHub-hosted Linux runners may not expose /dev/kvm. Newer emulator
       # releases require this opt-in for TCG software CPU emulation.
@@ -50,3 +50,11 @@ jobs:
           # "Broken pipe". The smoke test does not depend on animation state.
           disable-animations: false
           script: bash scripts/emulator-smoke.sh smoke-apk/*.apk
+
+      - name: Upload smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-smoke-diagnostics
+          path: smoke-diagnostics.txt
+          if-no-files-found: ignore
