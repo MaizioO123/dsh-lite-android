@@ -103,7 +103,7 @@
     <li><strong>WebView 文件上传 / 下载</strong>：上传走系统文件选择器（支持 accept 类型与多选）；下载弹出系统“另存为”，支持 HTTP(S)（带 Cookie / Content-Disposition）、Blob、Data URL 与 content URI，无需存储权限。</li>
     <li><strong>用户数据备份 / 恢复（0.12.0 预览 + 选择性恢复）</strong>：支持口令加密 <code>.dshenc</code>（PBKDF2-HMAC-SHA256 20 万次 + AES-256-GCM）与旧版明文 ZIP。恢复前显示创建时间、App 版本、文件/目录数、登录设置文件数、工作区文件数、会话文件数，再选择全部恢复、仅登录与设置或仅工作区；未选数据保持不变。错误口令、篡改或截断不改动当前数据；口令不保存，忘记无法恢复。</li>
     <li><strong>工作区文件与分享入口（0.12.0）</strong>：设置页通过 SAF 导入多文件到 <code>/root/workspace</code>（同名自动追加序号，不覆盖）或导出整个工作区到新建时间戳目录（跳过符号链接）。DSH Lite 也作为系统分享目标，分享的文本 / 文件保存到 <code>workspace/Inbox</code> 后打开 App。</li>
-    <li><strong>WebView 安全加固（0.12.1）</strong>：顶层导航和引擎返回的界面 URL 只允许精确 origin <code>http://127.0.0.1:&lt;引擎端口&gt;</code>；其他本地端口、<code>localhost</code> 别名和外部站点不再加载进 WebView。JS bridge 的每个方法都校验每个 WebView 会话随机生成的 256 位 token，缺失或错误直接忽略；token 不挂到全局、DOM、URL 或 Cookie。</li>
+    <li><strong>WebView 安全加固（0.12.1）</strong>：顶层导航和引擎返回的界面 URL 只允许精确 origin <code>http://127.0.0.1:&lt;引擎端口&gt;</code>；其他本地端口、<code>localhost</code> 别名和外部站点不再加载进 WebView。JS bridge 的每个方法都校验每个 WebView 会话随机生成的 256 位 token，缺失或错误直接忽略；token 不挂到全局、DOM、URL 或 Cookie。对象本身仍对所有 frame 可见（<code>addJavascriptInterface</code> 行为），没有 token 无法调用。</li>
     <li><strong>运行时独立更新（0.12.0 签名）</strong>：包为 <code>manifest.json</code> + <code>manifest.sig</code> + <code>rootfs-&lt;abi&gt;.tar.xz</code>。App 内置 ECDSA P-256 公钥，导入前先验签（SHA256withECDSA），再校验 ABI / SHA-256 / 大小；未签名或签名不匹配的包会被拒绝，请使用 0.12.0 或更高 Release 附带的签名运行时包。0.10.1 起切换前保留旧 <code>root/.l2s</code>，失败回滚；只替换 rootfs，PRoot 原生库仍随 APK。</li>
     <li><strong>保活与自动恢复</strong>：运行期间默认持有 PARTIAL_WAKE_LOCK（可关闭），引擎异常退出 3 秒后自动重启一次；设置页提供按厂商 ROM 的后台保活指引。</li>
     <li><strong>下载进度与取消</strong>：HTTP(S) / content URI / Blob / Data URL 保存阶段由前台下载服务显示通知进度并可取消，取消或失败会删除未完成文件；Blob 分块读取不再有 50 MB 限制。</li>
@@ -122,6 +122,7 @@
     <li><strong>持久化</strong>：运行时、DSH 配置、会话和凭据保存在 App 私有目录；强杀重开不重复解压。</li>
     <li><strong>日志上限与轮转（0.11.0）</strong>：DSH 日志 4 MB、操控审计 2 MB、无障碍 2 MB、解压日志 1 MB，达到上限时保留尾部并从完整行开始；操控审计不记录输入文本内容，可查看 / 复制 / 分享 / 导出 TXT。</li>
     <li><strong>CI 与发布验证（0.12.0）</strong>：Build APK 缓存两个 ABI 的 runtime-out，命中时跳过重建；新增 <code>Emulator Smoke</code> workflow 与脚本。workflow 先为 runner 用户开放 <code>/dev/kvm</code>，再在 GitHub-hosted API 30 AOSP x86_64 模拟器上安装 x86_64 Release APK，检查 DshService 前台与 127.0.0.1:3080 监听；run <code>52760172834</code> 启用 KVM 后 2 分 34 秒通过。本地 Android 15 x86_64 模拟器卸载后全新安装，用同一脚本 71.2 秒通过。</li>
+    <li><strong>0.12.1 CI</strong>：Build APK run <code>52772118467</code>、Pages run <code>52772115511</code> 均成功；Release v0.12.1 自动触发的 Emulator Smoke run <code>52773277133</code> 在 2 分 37 秒通过（KVM 权限 / 模拟器启动 / 安装 / DshService 前台与 3080 监听）。</li>
   </ul>
 
   <div class="note">

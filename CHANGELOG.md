@@ -11,6 +11,8 @@
 - JVM 单测 67 个：新增 `WebViewSecurityTest` 4 个，覆盖精确 origin 接受 / 拒绝（含端口、scheme、`localhost`、userinfo 与畸形 URL）、token 随机性与精确匹配。
 - 仪器测试 13 个全部通过；lint `No issues found`。
 - 调试构建真实 WebView 运行时验证：monitor 脚本收到的 bridge token 为 64 位十六进制、未出现在任何 `window` 全局；无 token 的 `appendBlobChunk` 返回 `false`；有效 token 的主题切换可改变系统状态栏，页面与引擎正常加载。
+- release x64 卸载后全新安装，`scripts/emulator-smoke.sh` 91.4 秒通过（DshService 前台且 3080 监听），官方 DSH UI 正常加载。
+- CI：Build APK run `52772118467`（运行时缓存命中，`Build bundled runtimes` skipped）、Pages run `52772115511`、Release 自动触发的 Emulator Smoke run `52773277133`（KVM 下 2 分 37 秒）均成功。
 
 ## [0.12.0] - 2026-12-30
 
