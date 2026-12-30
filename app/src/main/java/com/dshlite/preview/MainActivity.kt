@@ -73,6 +73,9 @@ class MainActivity : Activity() {
     private val monitorScript: String by lazy {
         assets.open("monitor.js").bufferedReader().use { it.readText() }
     }
+    // Random per-WebView secret. Never expose it on window/DOM/URLs; native
+    // injected JS passes it back as a closure-scoped argument.
+    private val bridgeToken = WebViewSecurity.newBridgeToken()
 
     private val poll = object : Runnable {
         override fun run() {
@@ -135,16 +138,18 @@ class MainActivity : Activity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
-                val host = runCatching { Uri.parse(url).host }.getOrNull()
-                if (host == "127.0.0.1" || host == "localhost") {
-                    view.evaluateJavascript(monitorScript, null)
+                if (WebViewSecurity.isDshUiUrl(url, EngineState.port)) {
+                    val script = """
+                        (function(bridgeToken){ $monitorScript })(${JSONObject.quote(bridgeToken)});
+                    """.trimIndent()
+                    view.evaluateJavascript(script, null)
                 }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri: Uri = request.url
-                val host = uri.host
-                if (host == "127.0.0.1" || host == "localhost") return false
+                if (WebViewSecurity.isDshUiUrl(uri.toString(), EngineState.port)) return false
+                if (!request.isForMainFrame) return false
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
                 return true
             }
@@ -299,6 +304,11 @@ class MainActivity : Activity() {
                 val url = EngineState.url
                 if (url != null) {
                     if (url != loadedUrl) {
+                        if (!WebViewSecurity.isDshUiUrl(url, EngineState.port)) {
+                            EngineState.phase = "error"
+                            EngineState.error = "引擎返回的界面地址不是本机 DSH 服务，已拒绝加载"
+                            return
+                        }
                         loadedUrl = url
                         webView.visibility = View.VISIBLE
                         webView.loadUrl(url)
@@ -569,6 +579,7 @@ class MainActivity : Activity() {
         val js = """
             (function(){
               var url = ${JSONObject.quote(url)};
+              var bridgeToken = ${JSONObject.quote(bridgeToken)};
               var CHUNK = 1024 * 1024;
               fetch(url).then(function(r){
                 if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -577,7 +588,7 @@ class MainActivity : Activity() {
                 var offset = 0;
                 function next(){
                   if (offset >= b.size) {
-                    if (window.DSHLiteDownload) window.DSHLiteDownload.finishBlob();
+                    if (window.DSHLiteDownload) window.DSHLiteDownload.finishBlob(bridgeToken);
                     return;
                   }
                   var end = Math.min(offset + CHUNK, b.size);
@@ -587,22 +598,22 @@ class MainActivity : Activity() {
                     var comma = dataUrl.indexOf(',');
                     var b64 = comma >= 0 ? dataUrl.substring(comma + 1) : '';
                     var keep = true;
-                    try { keep = window.DSHLiteDownload.appendBlobChunk(b64); } catch (e) { keep = false; }
+                    try { keep = window.DSHLiteDownload.appendBlobChunk(bridgeToken, b64); } catch (e) { keep = false; }
                     if (!keep) {
-                      if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob('写入临时文件失败');
+                      if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob(bridgeToken, '写入临时文件失败');
                       return;
                     }
                     offset = end;
                     next();
                   };
                   reader.onerror = function(){
-                    if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob('读取文件失败');
+                    if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob(bridgeToken, '读取文件失败');
                   };
                   reader.readAsDataURL(b.slice(offset, end));
                 }
                 next();
               }).catch(function(e){
-                if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob(String(e && e.message || e));
+                if (window.DSHLiteDownload) window.DSHLiteDownload.failBlob(bridgeToken, String(e && e.message || e));
               });
             })();
         """.trimIndent()
@@ -688,10 +699,12 @@ class MainActivity : Activity() {
 
     private inner class DownloadBridge {
         @JavascriptInterface
-        fun appendBlobChunk(base64: String): Boolean {
+        fun appendBlobChunk(token: String?, base64: String?): Boolean {
+            if (!WebViewSecurity.bridgeTokenMatches(bridgeToken, token)) return false
+            val payload = base64 ?: return false
             val out = blobOutputStream ?: return false
             return try {
-                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                val bytes = Base64.decode(payload, Base64.DEFAULT)
                 out.write(bytes)
                 blobBytes += bytes.size
                 true
@@ -701,7 +714,8 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun finishBlob() {
+        fun finishBlob(token: String?) {
+            if (!WebViewSecurity.bridgeTokenMatches(bridgeToken, token)) return
             val out = blobOutputStream
             blobOutputStream = null
             runCatching { out?.close() }
@@ -722,14 +736,16 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun failBlob(message: String) {
-            failInlinePrepare(message)
+        fun failBlob(token: String?, message: String?) {
+            if (!WebViewSecurity.bridgeTokenMatches(bridgeToken, token)) return
+            failInlinePrepare(message ?: "下载准备失败")
         }
     }
 
     private inner class ThemeBridge {
         @JavascriptInterface
-        fun setDark(dark: Boolean) {
+        fun setDark(token: String?, dark: Boolean) {
+            if (!WebViewSecurity.bridgeTokenMatches(bridgeToken, token)) return
             runOnUiThread {
                 if (startupDark == dark) return@runOnUiThread
                 startupDark = dark

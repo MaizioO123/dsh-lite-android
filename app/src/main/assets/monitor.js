@@ -46,7 +46,7 @@
       var dark = lum < 0.5;
       if (dark !== lastDark) {
         lastDark = dark;
-        if (window.DSHLiteUI) window.DSHLiteUI.setDark(dark);
+        if (window.DSHLiteUI) window.DSHLiteUI.setDark(bridgeToken, dark);
       }
     }
     window.setInterval(reportTheme, 1500);
