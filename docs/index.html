@@ -120,7 +120,7 @@
     <li><strong>启动页跟随外观</strong>：原生加载 / 解压页与 WebView 底色读取 DSH 的深色 / 浅色 / 跟随系统设置，深色模式下不再白屏刺眼。</li>
     <li><strong>持久化</strong>：运行时、DSH 配置、会话和凭据保存在 App 私有目录；强杀重开不重复解压。</li>
     <li><strong>日志上限与轮转（0.11.0）</strong>：DSH 日志 4 MB、操控审计 2 MB、无障碍 2 MB、解压日志 1 MB，达到上限时保留尾部并从完整行开始；操控审计不记录输入文本内容，可查看 / 复制 / 分享 / 导出 TXT。</li>
-    <li><strong>CI 与发布验证（0.12.0）</strong>：Build APK 缓存两个 ABI 的 runtime-out，命中时跳过重建；新增 <code>Emulator Smoke</code> workflow 与脚本，在 Release 发布或手动指定 tag 时安装 x86_64 Release APK，检查 DshService 前台与 127.0.0.1:3080 监听。</li>
+    <li><strong>CI 与发布验证（0.12.0）</strong>：Build APK 缓存两个 ABI 的 runtime-out，命中时跳过重建；新增 <code>Emulator Smoke</code> workflow 与脚本。workflow 先为 runner 用户开放 <code>/dev/kvm</code>，再在 GitHub-hosted API 30 AOSP x86_64 模拟器上安装 x86_64 Release APK，检查 DshService 前台与 127.0.0.1:3080 监听；run <code>52760172834</code> 启用 KVM 后 2 分 34 秒通过。本地 Android 15 x86_64 模拟器卸载后全新安装，用同一脚本 71.2 秒通过。</li>
   </ul>
 
   <div class="note">
@@ -152,7 +152,7 @@
   <div class="note">
     <strong>使用注意</strong>：核心功能已在 arm64 真机验证（登录、对话、基础系统信息读取、暗色模式）。
     <strong>沙盒隔离按设备能力自动启用</strong>：Android 16+（内核启用 Landlock 且系统 seccomp 放行）默认 <code>workspace-write</code>；旧系统自动回退为 <code>danger-full-access</code>，审批策略保持 ask（新会话生效）。
-    0.12.0 已通过 63 个 JVM 单测、13 个模拟器仪器测试与 lint 0 issues；回归覆盖加密备份 / 预览 / 选择性恢复、工作区导入导出来源、分享入口、运行时包签名 / 未签名拒绝、日志轮转与 <code>.l2s</code> 跨 rootfs 保留。
+    0.12.0 已通过 63 个 JVM 单测、13 个模拟器仪器测试、lint 0 issues 与 CI Emulator Smoke；回归覆盖加密备份 / 预览 / 选择性恢复、工作区导入导出来源、分享入口、运行时包签名 / 未签名拒绝、日志轮转与 <code>.l2s</code> 跨 rootfs 保留。
     仍为自用项目，更多限制见 GitHub README。
   </div>
 

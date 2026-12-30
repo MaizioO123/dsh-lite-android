@@ -11,12 +11,13 @@
   - `tap` 除 x/y 外支持 `text`、`view_id`、`content_desc` 查找唯一的可见节点并点击其中心；文本/描述优先精确匹配，无精确匹配时接受唯一包含匹配，多个匹配会报错；仍走原有总开关、逐次确认、敏感界面拦截与审计。
   - `input_text` 在 `ACTION_SET_TEXT` 失败时回退到“临时设置剪贴板 → 聚焦 → `ACTION_PASTE`”，确认框明确说明；可读时恢复原剪贴板，否则清空，避免输入文本残留。
 - **设置页拆分**：`SettingsActivity` 从 1969 行降到约 1114 行；用户数据/工作区、日志、数据权限/无障碍分别抽到 `SettingsUserData.kt`、`SettingsLogs.kt`、`SettingsPermissions.kt`（同包扩展函数），生命周期与运行时操作保留在 Activity。
-- **CI 优化**：`Build APK` 缓存 `runtime-out/arm64-v8a` 与 `runtime-out/x86_64`（key 含 `runtime/**` 哈希），缓存命中跳过运行时重建；新增 `scripts/emulator-smoke.sh` 与 `Emulator Smoke` workflow（release published / 手动 tag），在 Android 15 x86_64 模拟器安装 x64 Release APK，检查 DshService 前台与 127.0.0.1:3080 监听。
+- **CI 优化**：`Build APK` 缓存 `runtime-out/arm64-v8a` 与 `runtime-out/x86_64`（key 含 `runtime/**` 哈希），缓存命中跳过运行时重建（实际运行中 `Build bundled runtimes (arm64 + x86_64)` 步骤为 skipped）；新增 `scripts/emulator-smoke.sh` 与 `Emulator Smoke` workflow（release published / 手动 tag）。workflow 先用 udev 规则让 runner 用户可读写 `/dev/kvm`，再在 GitHub-hosted Ubuntu 24.04 的 API 30 AOSP x86_64 模拟器（pixel_2）安装 x64 Release APK，启动并检查 DshService 前台与 127.0.0.1:3080 监听。
 
 ### 测试与验证
 - JVM 单测 63 个（新增 `RuntimeSignatureTest` 共 4 个：验签、篡改/错误 key 拒绝、内置公钥、生产 arm64 签名 fixture）；仪器测试 13 个（新增选择性恢复、工作区导入/分享文本/分享文件、签名运行时包；签名测试包含未签名包拒绝）。
 - 模拟器 UI 实测：工作区导入文件落盘、导出到 SAF 新目录成功（含子目录 Inbox）；系统分享文本保存到 Inbox；备份加密文件进入预览对话框，修复了“长 message + 单选项列表”不显示选项的问题（改为自定义 ScrollView + RadioGroup），仅恢复登录与设置后工作区保持不变。
 - 签名运行时包已用 `openssl` 与 App 内置公钥 fixture 验证。
+- 模拟器烟测：本地卸载后全新安装 release x64，执行 `scripts/emulator-smoke.sh` 71.2 秒后 DshService 前台且 3080 监听；CI `Emulator Smoke` run `52760172834` 启用 KVM 后 2 分 34 秒通过。GitHub-hosted runner 的 `/dev/kvm` 默认不属于 runner 用户，未加 udev 规则时 action 会退化为 TCG，首次 1.2 GB 运行时解压过慢；workflow 已包含该规则。
 
 ## [0.11.0] - 2026-12-30
 

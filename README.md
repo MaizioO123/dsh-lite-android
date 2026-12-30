@@ -134,6 +134,10 @@
 
 push 到 `main` 或手动触发 `Build APK`：工作流先并行运行三个检查（`version-check` 版本一致性、`unit-test` JVM 单测、`lint` Android Lint），三者都通过后才会进入 `build`。`build` 会恢复按 `runtime/**` 哈希缓存的 `runtime-out/arm64-v8a` 与 `runtime-out/x86_64`，命中时跳过运行时生成，再编译 debug APK，并在运行记录底部上传 `dsh-lite-debug-apks` artifact。检查失败时仍会上传单元测试 / lint 报告。
 
+### 发布前模拟器烟测
+
+`Emulator Smoke` workflow 在 Release 发布或手动指定 tag 时运行：先按 android-emulator-runner 文档添加 udev 规则，使 runner 用户可访问 `/dev/kvm`，再在 GitHub-hosted Ubuntu 24.04 的 API 30 AOSP x86_64 模拟器上安装下载的 x86_64 Release APK，用 `scripts/emulator-smoke.sh` 检查 DshService 前台和 `/proc/net/tcp` 的 3080 端口监听。GitHub-hosted runner 的 `/dev/kvm` 默认不属于 runner 用户；缺少该规则时 action 会退化为纯软件 TCG，首次 1.2 GB 运行时解压会超出等待窗口。2026-12-30 的 run `52760172834` 启用 KVM 后 2 分 34 秒通过。本地也可以对已连接的 x86_64 模拟器直接运行同一脚本。
+
 ### 发布前检查（本地，建议每次发版前跑）
 
 ```bash
@@ -167,6 +171,8 @@ bash runtime/make-pack.sh
 ```
 
 产物在 `app/build/outputs/apk/<flavor>/debug/app-<flavor>-debug.apk`。运行时资产（约 170–180 MB/ABI）不进 Git，首次构建约需下载 500 MB。`make-pack.sh` 额外生成带 `manifest.sig` 的 `runtime-pack-<abi>.zip`，可通过设置页导入，无需重装 APK；未配置签名私钥时脚本会明确失败，私钥不进入仓库。
+
+本地 Android 15 x86_64 硬件加速模拟器上，卸载后全新安装 release x64，到脚本确认 DshService 前台、3080 端口监听共约 71 秒（包含安装和首次运行时解压）。
 
 签名：仓库不包含签名密钥。要在本地用固定签名，复制 `keystore.properties.example` 为 `app/keystore.properties` 并填入自己的 keystore；没有该文件时 debug 构建使用 Android 默认 debug keystore。没有 `keystore.properties` 的 release 构建不会签名。
 
