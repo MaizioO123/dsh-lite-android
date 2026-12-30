@@ -122,9 +122,9 @@ object AccessibilityKeeper {
 
     private fun log(app: Context, message: String) {
         try {
-            val dir = File(app.filesDir, "logs").apply { mkdirs() }
             val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-            File(dir, "accessibility.log").appendText("[${fmt.format(Date())}] keeper: $message\n")
+            val line = "[${fmt.format(Date())}] keeper: $message\n"
+            LogFiles.append(File(File(app.filesDir, "logs"), "accessibility.log"), line, LogFiles.MAX_A11Y_LOG)
         } catch (e: Exception) {
             Log.w(TAG, "log failed", e)
         }

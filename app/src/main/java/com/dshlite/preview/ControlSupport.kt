@@ -119,19 +119,11 @@ class ControlStopReceiver : BroadcastReceiver() {
 }
 
 object ControlAudit {
-    private val lock = Any()
-
     fun log(context: Context, tool: String, summary: String, outcome: String) {
-        synchronized(lock) {
-            runCatching {
-                val dir = File(context.filesDir, "logs").apply { mkdirs() }
-                val file = File(dir, "control.log")
-                if (file.length() > 2L * 1024 * 1024) {
-                    file.writeText(file.readText().takeLast(1024 * 1024))
-                }
-                val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-                file.appendText("[${fmt.format(Date())}] $tool | $summary | $outcome\n")
-            }
+        runCatching {
+            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+            val line = "[${fmt.format(Date())}] $tool | $summary | $outcome\n"
+            LogFiles.append(File(File(context.filesDir, "logs"), "control.log"), line, LogFiles.MAX_CONTROL_LOG)
         }
     }
 }

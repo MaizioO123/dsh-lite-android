@@ -16,8 +16,10 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
- * Full backup of the persistent DSH user data (dsh + workspace), as a plain
- * ZIP. The engine must be stopped by the caller.
+ * Full backup of the persistent DSH user data (dsh + workspace), as a ZIP.
+ * The caller may wrap the output stream with [BackupCrypto] for password
+ * encryption; plain ZIP output remains supported. The engine must be stopped
+ * by the caller.
  *
  * Symlinks and the executable bit are recorded in the manifest because a ZIP
  * stream alone cannot preserve them; restore only accepts symlinks that stay

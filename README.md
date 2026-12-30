@@ -10,9 +10,9 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.10.1**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.11.0**。
 >
-> **2026-12-30 更新（v0.10.1 紧急修复）**：修复 0.10.0 重建 / 导入运行时删除 PRoot `.l2s` 硬链接存储、导致旧会话日志与附件变成断链的数据丢失问题，并修复用户数据 ZIP 备份遗漏外部链接目标内容的问题。**v0.10.0 Release 已标记为 Pre-release，请直接使用 v0.10.1；升级不能找回 0.10.0 已删除的旧字节。** v0.10.0 的其他变更：升级内置 DSH 到 0.4.0-rc.2，新增用户数据 ZIP 备份/恢复、运行时更新包独立导入、手机操控应用/确认策略与审计日志导出、vivo 无障碍 App 内引导。vivo / Android 17 手动无障碍授权仍会被系统在离开设置页或退到后台时清空；0.9.4 已验证的“自动恢复无障碍” + `WRITE_SECURE_SETTINGS` 规避方案保留并继续在设置页提供。
+> **2026-12-30 更新（v0.11.0）**：新增口令加密的用户数据备份（`.dshenc`，AES-256-GCM + PBKDF2-HMAC-SHA256；旧明文 ZIP 仍可恢复）、统一日志上限与按行轮转、Robolectric Service 单测。v0.10.1 修复的 PRoot `.l2s` 保留与备份外部链接展开继续有效。**v0.10.0 Release 已标记为 Pre-release，请直接使用 v0.11.0；升级不能找回 0.10.0 已删除的旧字节。** v0.10.0 的其他变更：升级内置 DSH 到 0.4.0-rc.2，新增用户数据 ZIP 备份/恢复、运行时更新包独立导入、手机操控应用/确认策略与审计日志导出、vivo 无障碍 App 内引导。vivo / Android 17 手动无障碍授权仍会被系统在离开设置页或退到后台时清空；0.9.4 已验证的“自动恢复无障碍” + `WRITE_SECURE_SETTINGS` 规避方案保留并继续在设置页提供。
 
 开发记录（功能状态、权限与安全模型、设计决策、发版检查清单、待办）：[DEVELOPMENT.md](DEVELOPMENT.md)。
 
@@ -29,7 +29,7 @@
 - **内置运行时**：Ubuntu Base 24.04.5 + Node 24.22.3 + `@deepseek-ai/dsh@0.4.0-rc.2` + Termux PRoot 5.1.107.106，随 APK 分发，首次启动在 App 私有目录解压，运行时不需要电脑、Termux 或 root。运行时去掉 Node 头文件与 source map 等非运行必需内容，减小安装包和首次解压量。
 - **官方 Web UI**：`dsh --profile web` 只监听 `127.0.0.1`，系统 WebView 全屏加载官方界面；会话、模型设置、登录、流式输出都走官方实现。
 - **运行时与用户数据分离**：运行时只读地放在 `files/runtime/rootfs`；DSH 用户数据在 `files/userdata/dsh`（绑定到 `/root/.dsh`，含配置、凭据、会话）与 `files/userdata/workspace`（绑定到 `/root/workspace`）。升级时会自动把旧版位于 rootfs 内的数据迁移出来；重建 / 升级运行时只替换运行时目录，不动用户数据。运行时切换采用“完整解压 → rename 原子切换”，失败或中断可回滚 / 恢复。**0.10.1 起，切换前还会把旧 rootfs 的 `root/.l2s`（PRoot `--link2symlink` 的实际文件存储）复制到新 rootfs 的同一路径，确保 userdata 中指向它的旧符号链接继续有效。**
-- **用户数据备份 / 恢复（0.10.0，0.10.1 修复）**：设置页可把 `files/userdata`（DSH 配置、登录凭据、会话与 `/root/workspace`）导出为 ZIP，或从 ZIP 恢复。操作会自动停止引擎并在完成后按原状态启动；恢复会替换当前用户数据，失败时保留旧数据。ZIP 会记录符号链接与可执行位；仅接受位于恢复目录内的相对符号链接。导出时会把指向 userdata 之外且目标存在的符号链接（例如 `.l2s` 中的会话日志 / 附件）展开为实际文件或目录内容，恢复后不依赖原运行时；失效的外部链接不会写入备份，结果中会提示跳过数量。备份可能包含 API Key 与会话内容，请妥善保管。
+- **用户数据备份 / 恢复（0.11.0 加密）**：设置页可把 `files/userdata`（DSH 配置、登录凭据、会话与 `/root/workspace`）导出为口令加密的 `.dshenc`（推荐）或明文 ZIP，并从任一格式恢复。加密使用 PBKDF2-HMAC-SHA256（20 万次）派生密钥、随机盐 / nonce 与 AES-256-GCM 认证加密，口令不保存；错误口令、篡改或截断会被拒绝且不改动当前数据。旧版明文 ZIP 仍可恢复，但恢复选择器会提示其不加密。操作会自动停止引擎并在完成后按原状态启动；恢复会替换当前用户数据，失败时保留旧数据。ZIP 会记录符号链接与可执行位；仅接受位于恢复目录内的相对符号链接。导出时会把指向 userdata 之外且目标存在的符号链接（例如 `.l2s` 中的会话日志 / 附件）展开为实际文件或目录内容，恢复后不依赖原运行时；失效的外部链接不会写入备份，结果中会提示跳过数量。备份可能包含 API Key 与会话内容，请妥善保管；加密备份忘记口令无法找回。
 - **运行时更新包（0.10.0，0.10.1 修复）**：设置页“导入运行时更新（ZIP，无需重装 APK）”可选择 `manifest.json` + `rootfs-<abi>.tar.xz` 组成的运行时包。导入前校验 ABI、SHA-256、大小与关键清单，停止引擎后原子替换 rootfs；失败会回滚到旧运行时，用户数据不变。0.10.1 起切换前会保留旧 `root/.l2s`，旧 rootfs 在切换成功后才删除。只更新 rootfs（Node / DSH / Ubuntu），PRoot 原生库仍随 APK；导入的运行时保持有效，直到在设置页“重建运行时”回到 APK 内置版本。
 - **WebView 文件上传**：`<input type=file>` 通过系统文件选择器选取，支持 accept 类型与多选，取消不会卡住页面。
 - **WebView 文件下载**：下载时弹出系统“另存为”（SAF）选择器，无需存储权限；支持 HTTP(S)（带 Cookie、User-Agent、Content-Disposition 文件名）、Blob、Data URL 与 content URI。HTTP(S) / content URI 由前台下载服务写入，通知栏显示进度并支持取消，取消/失败会删除未完成的文件。Blob 按 1 MB 分块从页面读出，不再有 50 MB 限制；Data URL 分块解码；正式保存阶段均显示通知进度、可取消（准备临时文件的阶段只显示 Toast）。
@@ -64,6 +64,7 @@
 - **启动页跟随外观设置**：原生加载 / 解压页和 WebView 底色会读取 DSH 的 `ui-theme.preference`（dark / light / system）；选深色后重启不再出现白色启动页，选 system 时跟随 Android 系统深色模式。
 - **移动端交互细节**：软键盘使用 `adjustResize`（实测输入框不被遮挡）；旋转屏幕保留 WebView 状态并重新布局；DSH 界面主题变化时实时同步状态栏 / 导航栏颜色和 WebView 底色；手机宽度下官方界面按 viewport 自适应，无横向溢出。
 - **持久化**：运行时与用户数据分开保存在 App 私有目录，强杀重开不重复解压；重建运行时不影响用户数据。
+- **日志上限与轮转（0.11.0）**：`dsh.log` 4 MB、`control.log` 2 MB、`accessibility.log` 2 MB、`extract.log` 1 MB；达到上限时保留尾部并从完整行边界开始。操控审计日志记录操作摘要与结果（不记录输入文本内容），仍可通过设置页查看 / 复制 / 分享 / 导出 TXT。
 
 支持 **arm64-v8a**（手机 / 平板）与 **x86_64**（模拟器）两种 ABI，Release 提供两个独立安装包。
 
@@ -88,17 +89,17 @@
 - **自动恢复无障碍（0.9.1，默认关闭）**：与 DSH Go 的 `A11yKeeper` 同理，需要一次性授予 `WRITE_SECURE_SETTINGS`（普通权限弹窗无法授予；设置页可复制 `adb shell pm grant ...` 命令，或通过 Shizuku 一键授予）。开启后，系统把 DSH Lite 从无障碍列表移除或服务长时间未连接时，会在打开 App 时写回/重绑；因此**在系统设置里关闭“屏幕读取”会被自动重新打开**，要停用请在 DSH Lite 设置页关闭此功能。强制停止 App 后无障碍仍会被系统清掉，重新打开 DSH Lite 才会恢复。未授予该权限时自动恢复不会生效，行为与之前相同。**已在 vivo V2546A / Android 17 与 iQOO Pad Pro 8.8 / Android 17 上验证：授予权限并开启后，系统清空可在数秒内写回（见下条）。**
 - **Android 17 / vivo 无障碍问题（2026-12-30 已定位；使用自动恢复规避）**：在 vivo V2546A 手机和 iQOO Pad Pro 8.8 平板上复现——系统设置详情页内打开 DSH Lite 无障碍时服务能绑定，但按返回离开详情页或应用退到后台后，vivo 会立即清空 `enabled_accessibility_services` 并把 `accessibility_enabled` 置 0；DSH Lite 进程本身存活、不崩溃。当时 `ACCESS_RESTRICTED_SETTINGS` 已经是 allow，Bitwarden 也声明 `isAccessibilityTool=false`；Bitwarden（Play 商店安装）可手动重开，DSH Lite（侧载）不行。现象高度吻合公开的 [OriginOS 侧载无障碍清理报告](https://github.com/tiddlefox/vivo-a11y-clear-on-background)（WorkingState/DelayGC；内部机制在本机未直接证实）。手动开启因此不可靠；**已实测有效的规避方案**：通过 ADB 或 Shizuku 授予 `WRITE_SECURE_SETTINGS`，在 DSH Lite 设置页开启“自动恢复无障碍”，并保持引擎运行。`DshService` 每 5 秒检查，系统清空后数秒内写回并重新绑定：平板模拟清空约 3 秒恢复、手机约 1 秒恢复。限制：保活只在引擎运行时有效；停引擎、划掉任务或强停 App 后需重新打开 DSH Lite 并启动引擎；未实现独立常驻保活（用户决定不需要）。系统无障碍开关可能短暂显示关闭，以实际绑定/手机操控为准；要在系统设置中关掉无障碍，需先在 DSH Lite 设置页关闭自动恢复。`WRITE_SECURE_SETTINGS` 授权重启后保留，但 App 不会开机自启；0.9.2 的 release 构建/配置对齐并未解决此问题。0.10.0 起设置页会在 vivo / Android 13+ 上显示专门提示和授权命令复制。
 - **运行时更新包限制**：只替换 rootfs（Node / DSH / Ubuntu），不含 PRoot 原生库；包必须匹配当前 ABI，manifest、SHA-256、大小和条目都需校验通过。导入的运行时不会随 APK 升级被自动替换，直到在设置页点击“重建运行时”；请只导入来自可信来源的运行时包。0.10.1 起旧 `root/.l2s` 会保留到新 rootfs；0.10.0 用户在更新到 0.10.1 前不要执行重建或导入。
-- **用户数据恢复限制**：ZIP 仅接受格式 1 的 DSH Lite 备份；只恢复 dsh/ 与 workspace/，路径穿越、未知文件和超出恢复目录的符号链接会被拒绝。有效的外部符号链接会在导出时展开为实际内容，恢复后不依赖运行时；失效的外部符号链接会在导出结果中报告并跳过。备份包含 API Key / 会话，请妥善保管。
+- **用户数据恢复限制**：支持格式 1 的 DSH Lite 明文 ZIP 与 0.11.0 的 `.dshenc` 加密备份；只恢复 dsh/ 与 workspace/，路径穿越、未知文件和超出恢复目录的符号链接会被拒绝。加密备份口令至少 8 个字符且不保存，忘记口令无法恢复；错误口令或篡改不会改动当前数据，可用正确口令重试。有效的外部符号链接会在导出时展开为实际内容，恢复后不依赖运行时；失效的外部符号链接会在导出结果中报告并跳过。明文 ZIP 可能泄露 API Key / 会话，请优先使用加密备份。
 - **无障碍诊断始终可用（0.9.3）**：设置页新增固定按钮“无障碍诊断（始终可用）”，即使“屏幕读取（无障碍）”当前未开启也能打开诊断并复制；诊断新增 `AccessibilityManager` 已启用服务 ID，并为受限设置状态增加多种读取方式的回退与失败原因。无障碍日志的 connected / interrupted / unbound / destroyed 事件增加进程 pid、系统 `accessibility_enabled`、原始 `enabled_accessibility_services` 与 `AccessibilityManager` 服务 ID，便于区分“系统移除设置”“同时段 unbound/重绑”和“进程被杀后新进程无法绑定”。
 - **发布构建**：从 0.9.2 起 GitHub Release 的 APK 是 release 构建（`android:debuggable=false`），与 DSH Go 一致；此前 0.8.x–0.9.1 发布的是 debug 构建。CI 仍构建 debug APK 作为开发产物。
-- **0.10.1 验证**：50 个 JVM 单测、7 个仪器测试全部通过，Android Lint 0 issues；回归覆盖 `.l2s` 跨 rootfs 保留（单元测试 + 导入运行时仪器测试）、外部符号链接备份展开（仪器测试）。Android 15 x86_64 模拟器验证裁剪后的 DSH 0.4.0-rc.2 运行时全新解压、引擎 ready、官方 Web UI 加载。构建产物 `versionCode 21 / versionName 0.10.1`。
+- **0.11.0 验证**：59 个 JVM 单测（含 BackupCrypto 4、LogFiles 3、Robolectric DshService 2）、8 个仪器测试全部通过，Android Lint 0 issues。模拟器实际 UI 验证：加密导出生成带 `DSHLITE-ENC` v1 头的 `.dshenc`；错误口令提示重试且原数据不变；正确口令恢复标记文件与会话文件；旧版明文 ZIP 恢复凭据成功。此前 0.10.1 的 `.l2s` 跨 rootfs 保留与外部符号链接展开回归继续保留。构建产物 `versionCode 22 / versionName 0.11.0`。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
-- 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；APK 约 172 MB（arm64）/ 182 MB（x86_64），0.10.0 相比 0.9.4 减小约 14 MB。
+- 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；0.11.0 release APK 为 172.42 MB（arm64）/ 181.65 MB（x86_64），相比 0.9.4 减小约 14 MB。
 
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.10.1-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.11.0-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。

@@ -68,9 +68,9 @@ class DshAccessibilityService : AccessibilityService() {
 
     private fun log(message: String) {
         runCatching {
-            val dir = File(filesDir, "logs").apply { mkdirs() }
             val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-            File(dir, "accessibility.log").appendText("[${fmt.format(Date())}] $message\n")
+            val line = "[${fmt.format(Date())}] $message\n"
+            LogFiles.append(File(File(filesDir, "logs"), "accessibility.log"), line, LogFiles.MAX_A11Y_LOG)
         }
     }
 

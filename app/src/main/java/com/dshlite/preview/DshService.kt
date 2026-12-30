@@ -36,7 +36,6 @@ class DshService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var keeperRunning = true
     private var keeperThread: Thread? = null
-    private val logLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -367,7 +366,7 @@ class DshService : Service() {
         return true
     }
 
-    private fun keepAwakeEnabled(): Boolean =
+    internal fun keepAwakeEnabled(): Boolean =
         getSharedPreferences(DataPermissions.PREFS, MODE_PRIVATE)
             .getBoolean(PREF_KEEP_AWAKE, true)
 
@@ -595,15 +594,7 @@ class DshService : Service() {
 
     private fun appendLog(file: File, text: String) {
         val line = "[${SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())}] $text\n"
-        synchronized(logLock) {
-            runCatching {
-                if (file.length() > 4L * 1024 * 1024) {
-                    val tail = file.readText().takeLast(2 * 1024 * 1024)
-                    file.writeText(tail)
-                }
-                file.appendText(line)
-            }
-        }
+        runCatching { LogFiles.append(file, line, LogFiles.MAX_DSH_LOG) }
     }
 
     private fun redact(line: String): String =

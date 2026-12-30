@@ -14,8 +14,8 @@ android {
         minSdk = 26
         // Same as Termux / DSH Go: keep executing bundled binaries from app-private files allowed.
         targetSdk = 28
-        versionCode = 21
-        versionName = "0.10.1"
+        versionCode = 22
+        versionName = "0.11.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -100,6 +100,17 @@ android {
         disable += "GradleDependency"
         disable += "AndroidGradlePluginVersion"
     }
+
+    testOptions {
+        val robolectricHome = layout.buildDirectory.dir("robolectric-home").get().asFile
+        robolectricHome.mkdirs()
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric creates its download lock under user.home. Keep it
+            // inside the build directory instead of an unwritable home root.
+            it.systemProperty("user.home", robolectricHome.absolutePath)
+        }
+    }
 }
 
 dependencies {
@@ -108,6 +119,7 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

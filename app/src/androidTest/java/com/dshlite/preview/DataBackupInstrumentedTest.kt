@@ -128,4 +128,38 @@ class DataBackupInstrumentedTest {
         assertEquals("old session bytes", restoredFile.readText())
         assertFalse(File(restoredRoot, "dsh/sessions/project/session-1/missing-link").exists())
     }
+
+    @Test
+    fun encryptedBackupRoundTripsAndRejectsAWrongPassword() {
+        val root = File(parent, "userdata-encrypted")
+        val dsh = File(root, "dsh").apply { mkdirs() }
+        File(root, "workspace").mkdirs()
+        File(dsh, "config.json").writeText("{\"login\":\"kept\"}")
+        File(root, "workspace/note.txt").writeText("encrypted workspace data")
+
+        val password = "correct horse battery"
+        val encrypted = File(parent, "backup-${UUID.randomUUID()}.dshenc")
+        encrypted.outputStream().use { raw ->
+            BackupCrypto.encryptingStream(raw, password.toCharArray()).use { cipherOut ->
+                DataBackup.export(context, cipherOut, root)
+            }
+        }
+        assertTrue(BackupCrypto.isEncrypted(encrypted))
+
+        val decrypted = File(parent, "decrypted.zip")
+        BackupCrypto.decryptFile(encrypted, decrypted, password.toCharArray())
+        val restoredRoot = File(parent, "restored-encrypted-userdata")
+        val restored = DataBackup.restore(decrypted, restoredRoot)
+        assertEquals(2, restored.entries)
+        assertEquals("{\"login\":\"kept\"}", File(restoredRoot, "dsh/config.json").readText())
+        assertEquals("encrypted workspace data", File(restoredRoot, "workspace/note.txt").readText())
+
+        var wrongRejected = false
+        try {
+            BackupCrypto.decryptFile(encrypted, File(parent, "decrypted-wrong.zip"), "wrong password".toCharArray())
+        } catch (_: BackupCrypto.BackupPasswordException) {
+            wrongRejected = true
+        }
+        assertTrue(wrongRejected)
+    }
 }

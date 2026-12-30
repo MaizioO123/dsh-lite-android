@@ -21,11 +21,13 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -61,6 +63,7 @@ class SettingsActivity : Activity() {
     private var dataOp: String? = null
     private var dataOpRestart = false
     private var dataOpTemp: File? = null
+    private var pendingBackupPassword: String? = null
     private var pendingRuntimePack: File? = null
     private var pendingRuntimeSpec: RuntimeSpec? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -201,7 +204,7 @@ class SettingsActivity : Activity() {
         }
         column.addView(userDataTitle)
         val userDataNote = TextView(this).apply {
-            text = "备份包含 DSH 配置、登录凭据、会话和 /root/workspace；恢复会替换当前用户数据。操作前会自动停止引擎，完成后按原状态启动。"
+            text = "备份包含 DSH 配置、登录凭据、会话和 /root/workspace；推荐使用口令加密（.dshenc），也可选择明文 ZIP。恢复会替换当前用户数据。操作前会自动停止引擎，完成后按原状态启动。"
             textSize = 12f
             setTextColor(sub)
             setLineSpacing(0f, 1.25f)
@@ -209,13 +212,13 @@ class SettingsActivity : Activity() {
         }
         column.addView(userDataNote)
         val backupButton = Button(this).apply {
-            text = "备份用户数据（ZIP）"
+            text = "备份用户数据（加密 / ZIP）"
             setOnClickListener { confirmBackup() }
         }
         column.addView(backupButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
         val restoreDataButton = Button(this).apply {
-            text = "恢复用户数据（ZIP）"
+            text = "恢复用户数据（ZIP / 加密备份）"
             setOnClickListener { confirmRestore() }
         }
         column.addView(restoreDataButton, LinearLayout.LayoutParams(
@@ -739,24 +742,76 @@ class SettingsActivity : Activity() {
         if (isDataBusy()) return
         AlertDialog.Builder(this)
             .setTitle("备份用户数据")
-            .setMessage("将打包 DSH 配置、登录凭据、会话和 /root/workspace，保存为你选择位置的 ZIP 文件。\n\n备份前会停止引擎，完成后按原状态启动。备份文件可能包含 API Key 和会话内容，请妥善保管。")
-            .setPositiveButton("继续") { _, _ -> startBackupFlow() }
+            .setMessage("将打包 DSH 配置、登录凭据、会话和 /root/workspace，保存为你选择位置的文件。\n\n推荐使用口令加密：恢复时必须输入正确口令；口令不会保存在 App 中，忘记后无法找回。\n\n明文 ZIP 不加密，可能泄露 API Key 与会话内容；请只在可信位置保存，或选择加密备份。\n\n备份前会停止引擎，完成后按原状态启动。")
+            .setPositiveButton("加密备份（推荐）") { _, _ -> promptBackupPassword() }
+            .setNeutralButton("明文 ZIP") { _, _ -> startBackupFlow(encrypted = false, password = null) }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    private fun promptBackupPassword() {
+        if (isDataBusy()) return
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val password = EditText(this).apply {
+            hint = "备份口令（至少 ${BackupCrypto.MIN_PASSWORD_CHARS} 个字符）"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+        }
+        val confirm = EditText(this).apply {
+            hint = "再次输入口令"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+        }
+        column.addView(password, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        column.addView(confirm, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("设置备份口令")
+            .setMessage("口令不会保存在 App 中；忘记口令将无法恢复这个备份。")
+            .setView(column)
+            .setPositiveButton("继续", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val first = password.text.toString()
+                val second = confirm.text.toString()
+                if (first.length < BackupCrypto.MIN_PASSWORD_CHARS) {
+                    password.error = "口令至少 ${BackupCrypto.MIN_PASSWORD_CHARS} 个字符"
+                    return@setOnClickListener
+                }
+                if (first != second) {
+                    confirm.error = "两次输入不一致"
+                    return@setOnClickListener
+                }
+                password.text?.clear()
+                confirm.text?.clear()
+                dialog.dismiss()
+                startBackupFlow(encrypted = true, password = first)
+            }
+        }
+        dialog.show()
     }
 
     private fun confirmRestore() {
         if (isDataBusy()) return
         AlertDialog.Builder(this)
             .setTitle("恢复用户数据")
-            .setMessage("将用所选备份替换当前 DSH 配置、登录凭据、会话和 /root/workspace。\n\n恢复前会停止引擎；建议先备份当前数据。若备份文件校验失败，当前数据不会被改动。继续吗？")
+            .setMessage("将用所选备份替换当前 DSH 配置、登录凭据、会话和 /root/workspace。\n\n恢复前会停止引擎；建议先备份当前数据。备份可能包含 API Key 与会话内容：加密备份在选择文件后要求输入口令；旧版明文 ZIP 不加密，请确认来源可信。若文件校验失败或口令错误，当前数据不会被改动。继续吗？")
             .setPositiveButton("选择备份文件") { _, _ -> startRestoreFlow() }
             .setNegativeButton("取消", null)
             .show()
     }
 
-    private fun startBackupFlow() {
+    private fun startBackupFlow(encrypted: Boolean, password: String?) {
         if (isDataBusy()) return
+        pendingBackupPassword = password
         dataOp = OP_BACKUP
         dataOpRestart = engineActive()
         waitingForRestart = false
@@ -765,8 +820,13 @@ class SettingsActivity : Activity() {
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
-                    putExtra(Intent.EXTRA_TITLE, "dsh-lite-backup-$stamp.zip")
+                    if (encrypted) {
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_TITLE, "dsh-lite-backup-$stamp.dshenc")
+                    } else {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_TITLE, "dsh-lite-backup-$stamp.zip")
+                    }
                 }
                 startActivityForResult(intent, REQUEST_EXPORT_BACKUP)
             } catch (e: Exception) {
@@ -784,7 +844,7 @@ class SettingsActivity : Activity() {
             try {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
+                    type = "*/*"
                 }
                 startActivityForResult(intent, REQUEST_IMPORT_BACKUP)
             } catch (e: Exception) {
@@ -824,35 +884,122 @@ class SettingsActivity : Activity() {
     }
 
     private fun runBackupExport(uri: Uri) {
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
         Thread({
+            var passwordChars: CharArray? = null
             try {
                 EngineState.phase = "installing"
-                EngineState.status = "正在备份用户数据…"
+                EngineState.status = if (password != null) "正在加密并备份用户数据…" else "正在备份用户数据…"
                 val output = contentResolver.openOutputStream(uri)
                     ?: throw IllegalStateException("无法写入所选文件")
                 val info = output.use { out ->
-                    DataBackup.export(this, out, UserData.rootDir(this))
+                    val target = if (password == null) {
+                        out
+                    } else {
+                        val chars = password.toCharArray()
+                        passwordChars = chars
+                        BackupCrypto.encryptingStream(out, chars)
+                    }
+                    DataBackup.export(this, target, UserData.rootDir(this))
                 }
                 val restart = dataOpRestart
                 var message = "用户数据已备份：${info.entries} 个文件、${info.symlinks} 个符号链接"
                 if (info.dereferenced > 0) message += "，已展开 ${info.dereferenced} 个外部链接为文件"
                 if (info.skippedDangling > 0) message += "，跳过 ${info.skippedDangling} 个已失效的外部链接"
+                message += if (password != null) "（已加密，请牢记口令）" else "（未加密，请妥善保管）"
                 finishDataOp(message + if (restart) "，正在启动引擎…" else "")
             } catch (e: Throwable) {
                 finishDataOp("备份失败：${e.message ?: e.javaClass.simpleName}", true)
+            } finally {
+                passwordChars?.fill('\u0000')
             }
         }, "dsh-backup").start()
     }
 
-    private fun runBackupRestore(uri: Uri) {
+    private fun prepareBackupRestore(uri: Uri) {
         Thread({
+            var temp: File? = null
             try {
                 EngineState.phase = "installing"
                 EngineState.status = "正在读取备份文件…"
-                val temp = SafFiles.copyToTemp(this, uri, "dsh-backup-restore-")
-                dataOpTemp = temp
+                temp = SafFiles.copyToTemp(this, uri, "dsh-backup-restore-")
+                val backupFile = temp
+                runOnUiThread {
+                    if (isFinishing || dataOp != OP_RESTORE) {
+                        runCatching { backupFile.delete() }
+                        if (isFinishing) finishDataOp("已取消恢复")
+                        return@runOnUiThread
+                    }
+                    dataOpTemp = backupFile
+                    if (BackupCrypto.isEncrypted(backupFile)) {
+                        promptRestorePassword(backupFile)
+                    } else {
+                        runBackupRestoreFile(backupFile, null)
+                    }
+                }
+            } catch (e: Throwable) {
+                runCatching { temp?.delete() }
+                finishDataOp("恢复失败：${e.message ?: e.javaClass.simpleName}", true)
+            }
+        }, "dsh-backup-copy").start()
+    }
+
+    private fun promptRestorePassword(file: File, errorMessage: String? = null) {
+        if (dataOp != OP_RESTORE) return
+        val input = EditText(this).apply {
+            hint = "备份口令"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+        }
+        val message = buildString {
+            if (errorMessage != null) append(errorMessage).append("\n\n")
+            append("请输入创建此加密备份时设置的口令。口令只用于本次恢复；错误口令不会修改当前数据。")
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("输入备份口令")
+            .setMessage(message)
+            .setView(input)
+            .setPositiveButton("恢复", null)
+            .setNegativeButton("取消") { _, _ -> finishDataOp("已取消恢复") }
+            .setOnCancelListener { if (dataOp == OP_RESTORE) finishDataOp("已取消恢复") }
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = input.text.toString()
+                if (value.isEmpty()) {
+                    input.error = "请输入口令"
+                    return@setOnClickListener
+                }
+                input.text?.clear()
+                dialog.dismiss()
+                runBackupRestoreFile(file, value)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun runBackupRestoreFile(file: File, password: String?) {
+        Thread({
+            var decrypted: File? = null
+            try {
+                EngineState.phase = "installing"
+                EngineState.status = if (password != null) "正在解密备份…" else "正在恢复用户数据…"
+                val source = if (password == null) {
+                    file
+                } else {
+                    val chars = password.toCharArray()
+                    try {
+                        val temp = File.createTempFile("dsh-backup-decrypted-", ".zip", cacheDir)
+                        decrypted = temp
+                        BackupCrypto.decryptFile(file, temp, chars)
+                        temp
+                    } finally {
+                        chars.fill('\u0000')
+                    }
+                }
                 EngineState.status = "正在恢复用户数据…"
-                val info = DataBackup.restore(temp, UserData.rootDir(this)) { count ->
+                val info = DataBackup.restore(source, UserData.rootDir(this)) { count ->
                     EngineState.status = "正在恢复用户数据… 已处理 $count 个文件"
                 }
                 UserData.ensureMigrated(this)
@@ -861,8 +1008,18 @@ class SettingsActivity : Activity() {
                     "用户数据已恢复：${info.entries} 个文件、${info.symlinks} 个符号链接" +
                         if (restart) "，正在启动引擎…" else "，点击启动引擎后生效"
                 )
+            } catch (e: BackupCrypto.BackupPasswordException) {
+                runOnUiThread {
+                    if (dataOp == OP_RESTORE && !isFinishing) {
+                        promptRestorePassword(file, "口令错误或备份已损坏，请重试。")
+                    } else {
+                        finishDataOp("恢复失败：${e.message ?: "口令错误"}", true)
+                    }
+                }
             } catch (e: Throwable) {
                 finishDataOp("恢复失败：${e.message ?: e.javaClass.simpleName}", true)
+            } finally {
+                runCatching { decrypted?.delete() }
             }
         }, "dsh-backup-restore").start()
     }
@@ -985,6 +1142,7 @@ class SettingsActivity : Activity() {
         dataOp = null
         dataOpRestart = false
         dataOpTemp = null
+        pendingBackupPassword = null
         runCatching { temp?.delete() }
         EngineState.phase = "stopped"
         EngineState.status = if (error) "操作失败" else "已停止"
@@ -1528,7 +1686,7 @@ class SettingsActivity : Activity() {
                 if (resultCode != RESULT_OK || uri == null) {
                     finishDataOp("已取消恢复")
                 } else {
-                    runBackupRestore(uri)
+                    prepareBackupRestore(uri)
                 }
             }
             REQUEST_IMPORT_RUNTIME -> {
@@ -1561,6 +1719,12 @@ class SettingsActivity : Activity() {
     override fun onPause() {
         handler.removeCallbacks(refreshRunnable)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        pendingBackupPassword = null
+        handler.removeCallbacks(refreshRunnable)
+        super.onDestroy()
     }
 
     companion object {

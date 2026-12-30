@@ -31,9 +31,8 @@ object RuntimeInstaller {
 
     private fun log(context: Context, message: String) {
         runCatching {
-            val dir = File(context.filesDir, "logs").apply { mkdirs() }
             val line = "[${SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())}] $message\n"
-            File(dir, "extract.log").appendText(line)
+            LogFiles.append(File(File(context.filesDir, "logs"), "extract.log"), line, LogFiles.MAX_EXTRACT_LOG)
         }
     }
 

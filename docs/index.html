@@ -67,7 +67,7 @@
 <body>
 <header>
   <h1>DSH Lite for Android</h1>
-  <div class="ver">v0.10.1</div>
+  <div class="ver">v0.11.0</div>
   <p class="sub">把 <strong>DeepSeek Harness</strong> 装进 Android 手机和平板：离线自带 Ubuntu + Node + DSH 运行时，界面就是官方 Web UI；另加设备信息/数据读取工具和可选的手机操控（默认关闭，每次动作弹窗确认，敏感界面拦截）。</p>
   <div class="badges">
   <span class="badge">DSH 0.4.0-rc.2</span>
@@ -101,7 +101,7 @@
     <li><strong>官方 Web UI</strong>：<code>dsh --profile web</code> 只监听 <code>127.0.0.1</code>，系统 WebView 加载官方界面，会话 / 模型设置 / 登录 / 流式输出都是官方的。</li>
     <li><strong>运行时与用户数据分离</strong>：运行时在 <code>files/runtime/rootfs</code>；DSH 数据在 <code>files/userdata/dsh</code>（绑定 <code>/root/.dsh</code>）与 <code>files/userdata/workspace</code>（绑定 <code>/root/workspace</code>）。升级自动迁移旧数据；重建 / 升级运行时采用完整解压后原子切换，失败可回滚。0.10.1 起切换前会把旧 rootfs 的 <code>root/.l2s</code>（PRoot 硬链接模拟的实际文件存储）复制到新 rootfs 的同一路径，保证 userdata 中指向它的旧符号链接继续有效。</li>
     <li><strong>WebView 文件上传 / 下载</strong>：上传走系统文件选择器（支持 accept 类型与多选）；下载弹出系统“另存为”，支持 HTTP(S)（带 Cookie / Content-Disposition）、Blob、Data URL 与 content URI，无需存储权限。</li>
-    <li><strong>用户数据备份 / 恢复（0.10.0，0.10.1 修复）</strong>：设置页把 DSH 配置、登录凭据、会话与 <code>/root/workspace</code> 导出为 ZIP，或从 ZIP 恢复；自动停止并按原状态启动引擎，失败保留旧数据。ZIP 记录符号链接与可执行位，只接受恢复目录内的相对符号链接；导出时会把指向 userdata 之外且目标存在的符号链接（如 <code>.l2s</code> 中的会话日志 / 附件）展开为实际内容，恢复后不依赖运行时，失效的外部链接会报告跳过。备份可能包含 API Key，请妥善保管。</li>
+    <li><strong>用户数据备份 / 恢复（0.11.0 口令加密）</strong>：设置页可导出推荐的口令加密 <code>.dshenc</code> 或明文 ZIP，并恢复两种格式。加密使用 PBKDF2-HMAC-SHA256（20 万次）与 AES-256-GCM，口令不保存；错误口令、篡改或截断会被拒绝且不改动当前数据。旧版明文 ZIP 兼容恢复，但会明确提示其不加密。备份记录符号链接与可执行位，只接受恢复目录内的相对符号链接；有效外部符号链接（如 <code>.l2s</code> 中的会话日志 / 附件）会展开为实际内容。加密备份忘记口令无法找回，明文备份可能泄露 API Key，请优先使用加密并妥善保管。</li>
     <li><strong>运行时独立更新（0.10.0，0.10.1 修复）</strong>：设置页可导入 <code>manifest.json</code> + <code>rootfs-&lt;abi&gt;.tar.xz</code> 组成的运行时包，无需重装 APK；导入前校验 ABI、SHA-256、大小，停止引擎后原子替换 rootfs，失败自动回滚；0.10.1 起切换前会保留旧 <code>root/.l2s</code>。只更新 rootfs（Node / DSH / Ubuntu），PRoot 原生库仍随 APK；导入版本在“重建运行时”前保持有效。</li>
     <li><strong>保活与自动恢复</strong>：运行期间默认持有 PARTIAL_WAKE_LOCK（可关闭），引擎异常退出 3 秒后自动重启一次；设置页提供按厂商 ROM 的后台保活指引。</li>
     <li><strong>下载进度与取消</strong>：HTTP(S) / content URI / Blob / Data URL 保存阶段由前台下载服务显示通知进度并可取消，取消或失败会删除未完成文件；Blob 分块读取不再有 50 MB 限制。</li>
@@ -118,10 +118,11 @@
     <li><strong>返回键适配</strong>：Android 返回键逐层返回（弹窗 / 菜单 → 侧边抽屉 → 右侧面板 → 插件子页 → 全局页面 → 会话），主界面才退回桌面。</li>
     <li><strong>启动页跟随外观</strong>：原生加载 / 解压页与 WebView 底色读取 DSH 的深色 / 浅色 / 跟随系统设置，深色模式下不再白屏刺眼。</li>
     <li><strong>持久化</strong>：运行时、DSH 配置、会话和凭据保存在 App 私有目录；强杀重开不重复解压。</li>
+    <li><strong>日志上限与轮转（0.11.0）</strong>：DSH 日志 4 MB、操控审计 2 MB、无障碍 2 MB、解压日志 1 MB，达到上限时保留尾部并从完整行开始；操控审计不记录输入文本内容，可查看 / 复制 / 分享 / 导出 TXT。</li>
   </ul>
 
   <div class="note">
-    <strong>0.10.0 数据事故与 0.10.1 修复</strong>：0.10.0 重建 / 导入运行时替换 rootfs 时，删除了 PRoot <code>--link2symlink</code> 的实际文件存储 <code>root/.l2s</code>；DSH 在 userdata 中保存的会话日志与部分附件是指向它的符号链接，于是变成断链、会话消失。0.10.1 在切换前复制旧 <code>.l2s</code> 到新 rootfs 的同一路径，且 ZIP 备份会展开有效的外部符号链接目标。0.10.0 已经删除的字节无法由升级恢复，残留投影缓存可能保留标题与轮次摘要。v0.10.0 Release 已标记为 Pre-release，请直接使用 v0.10.1。
+    <strong>0.10.0 数据事故与 0.10.1 修复</strong>：0.10.0 重建 / 导入运行时替换 rootfs 时，删除了 PRoot <code>--link2symlink</code> 的实际文件存储 <code>root/.l2s</code>；DSH 在 userdata 中保存的会话日志与部分附件是指向它的符号链接，于是变成断链、会话消失。0.10.1 在切换前复制旧 <code>.l2s</code> 到新 rootfs 的同一路径，且 ZIP 备份会展开有效的外部符号链接目标。0.10.0 已经删除的字节无法由升级恢复，残留投影缓存可能保留标题与轮次摘要。v0.10.0 Release 已标记为 Pre-release，请直接使用 v0.11.0。
   </div>
 
   <h2>技术架构</h2>
@@ -142,14 +143,14 @@
   <h2>安装</h2>
   <ul>
     <li>到 <a href="https://github.com/MaizioO123/dsh-lite-android/releases">Releases</a> 下载：手机 / 平板选 <code>arm64</code>，x86_64 模拟器选 <code>x86_64</code>。</li>
-    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.10.1-arm64.apk</code>。</li>
+    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.11.0-arm64.apk</code>。</li>
     <li>首次启动等待解压（模拟器约 74 秒，约 1.3 GB，需约 2 GB 可用空间），进入官方 UI 后点 Add API Key 或 Sign in。</li>
   </ul>
 
   <div class="note">
     <strong>使用注意</strong>：核心功能已在 arm64 真机验证（登录、对话、基础系统信息读取、暗色模式）。
     <strong>沙盒隔离按设备能力自动启用</strong>：Android 16+（内核启用 Landlock 且系统 seccomp 放行）默认 <code>workspace-write</code>；旧系统自动回退为 <code>danger-full-access</code>，审批策略保持 ask（新会话生效）。
-    0.10.1 已通过 50 个 JVM 单测、7 个模拟器仪器测试与 lint 0 issues；回归覆盖 <code>.l2s</code> 跨 rootfs 保留与外部符号链接备份展开。
+    0.11.0 已通过 59 个 JVM 单测（含 Robolectric Service 测试）、8 个模拟器仪器测试与 lint 0 issues；回归覆盖加密备份导出 / 错误口令 / 恢复、旧明文 ZIP 恢复、日志轮转与 <code>.l2s</code> 跨 rootfs 保留。
     仍为自用项目，更多限制见 GitHub README。
   </div>
 

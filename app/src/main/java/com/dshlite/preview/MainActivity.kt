@@ -256,8 +256,8 @@ class MainActivity : Activity() {
             } catch (e: Throwable) {
                 e.printStackTrace()
                 runCatching {
-                    File(File(filesDir, "logs").apply { mkdirs() }, "extract.log")
-                        .appendText("EXTRACT FAILED: ${e.javaClass.name}: ${e.message}\n${e.stackTraceToString()}\n")
+                    val line = "EXTRACT FAILED: ${e.javaClass.name}: ${e.message}\n${e.stackTraceToString()}\n"
+                    LogFiles.append(File(File(filesDir, "logs"), "extract.log"), line, LogFiles.MAX_EXTRACT_LOG)
                 }
                 runOnUiThread {
                     extracting = false

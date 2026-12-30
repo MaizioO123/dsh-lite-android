@@ -1,5 +1,17 @@
 # 更新日志
 
+## [0.11.0] - 2026-12-30
+
+### 新增
+- **口令加密的用户数据备份**：设置页可选择“加密备份（推荐）”，为新备份设置至少 8 个字符的口令和确认口令；导出为 `.dshenc` 文件。使用 PBKDF2-HMAC-SHA256（20 万次）从口令派生 AES-256 密钥，每次随机生成 16 字节盐与 12 字节 nonce，以 AES-GCM 对整个 ZIP 做认证加密，备份头作为 AAD 校验。口令不保存；错误口令、密文篡改或截断均被拒绝，错误口令不会改动当前用户数据。旧版明文 ZIP 仍可在独立警告后恢复；仍可选择“明文 ZIP（不推荐）”。备份/恢复确认弹窗补充敏感信息与加密说明，恢复文件选择器接受任意文件以保证旧备份可选。
+- **统一日志轮转**：新增 `LogFiles`，`dsh.log`（4 MB）、`control.log`（2 MB）、`accessibility.log`（2 MB）、`extract.log`（1 MB）全部通过同一写入器限制大小；达到上限时保留文件尾部、从完整行开始，避免截断 UTF-8 字符或半行，并串行化并发写入。
+- **Robolectric 单测接入**：新增 `BackupCryptoTest`（4）、`LogFilesTest`（3）、`DshServiceRobolectricTest`（2，覆盖保持唤醒偏好与 null 启动意图不启动引擎）；当前共 59 个 JVM 单测。Robolectric 的下载锁与缓存被放到 `app/build/robolectric-home`，不依赖用户主目录写权限。
+- **加密备份仪器测试**：`DataBackupInstrumentedTest` 新增加密导出、解密恢复、旧明文 ZIP 兼容与错误口令拒绝测试；当前 8 个仪器测试。
+
+### 测试与状态
+- `versionName` 0.11.0 / `versionCode` 22。
+- 模拟器 UI 验证通过：真实加密导出生成 `.dshenc`（头为 `DSHLITE-ENC` v1）；错误口令提示重试且原数据不变；正确口令恢复标记文件与会话文件；旧版明文 ZIP 恢复凭据成功。
+
 ## [0.10.1] - 2026-12-30
 
 ### 修复（重要）
