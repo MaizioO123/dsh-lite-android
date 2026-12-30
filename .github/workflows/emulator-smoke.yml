@@ -16,7 +16,11 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      # GitHub-hosted Linux runners may not expose /dev/kvm. Newer emulator
+      # releases require this opt-in for TCG software CPU emulation.
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout helper script
         uses: actions/checkout@v7
@@ -35,9 +39,11 @@ jobs:
       - name: Run emulator smoke test
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 30
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
           disable-animations: true
           script: bash scripts/emulator-smoke.sh smoke-apk/*.apk
