@@ -132,18 +132,23 @@
 
 ### GitHub Actions（推荐）
 
-push 到 `main` 或手动触发 `Build APK`：工作流先并行运行三个检查（`version-check` 版本一致性、`unit-test` JVM 单测、`lint` Android Lint），三者都通过后才会进入 `build`，重新生成两个 ABI 的运行时、编译 debug APK，并在运行记录底部上传 `dsh-lite-debug-apks` artifact。检查失败时仍会上传单元测试 / lint 报告。
+push 到 `main` 或手动触发 `Build APK`：工作流先并行运行三个检查（`version-check` 版本一致性、`unit-test` JVM 单测、`lint` Android Lint），三者都通过后才会进入 `build`。`build` 会恢复按 `runtime/**` 哈希缓存的 `runtime-out/arm64-v8a` 与 `runtime-out/x86_64`，命中时跳过运行时生成，再编译 debug APK，并在运行记录底部上传 `dsh-lite-debug-apks` artifact。检查失败时仍会上传单元测试 / lint 报告。
 
 ### 发布前检查（本地，建议每次发版前跑）
 
 ```bash
 python3 scripts/check_version.py
-./gradlew :app:testArm64DebugUnitTest --stacktrace --no-daemon
-./gradlew :app:lintArm64Debug --stacktrace --no-daemon
+./gradlew :app:testArm64DebugUnitTest :app:lintArm64Debug --stacktrace --no-daemon
+
+# 仪器测试前先断开真机，并只指定模拟器串口，避免测试卸载真机上的 App
+ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedX64DebugAndroidTest --stacktrace --no-daemon
+
+# 已连接的 x86_64 模拟器：安装 release APK，确认 DshService 前台且 3080 端口监听
+bash scripts/emulator-smoke.sh app/build/outputs/apk/x64/release/app-x64-release.apk
 ```
 
-- 单元测试（JVM，无需模拟器）：`FileNames` 文件名清洗、`SafePaths` SAF 相对路径校验、`SensitiveRules` 敏感应用/关键词规则、`StartupTheme` YAML 主题解析、`ComponentIds` 无障碍/通知监听服务名全短格式、`SandboxProbeOutput` Landlock 探测输出、`KeeperPlan` 无障碍自动恢复状态机。
-- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 0 errors / 26 warnings。
+- JVM 单测 63 个（无需模拟器），覆盖文件名 / SAF 路径校验、敏感规则、主题解析、组件 ID、Landlock 探测、无障碍恢复、运行时 `.l2s` 保留、备份加密、日志轮转、签名验签与生产 arm64 签名 fixture。仪器测试 13 个，覆盖操控策略、数据备份 / 选择性恢复、工作区导入 / 分享和运行时包签名 / 未签名拒绝。
+- Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 `No issues found`（0 errors / 0 warnings）。
 - `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致。
 
 ### 本地

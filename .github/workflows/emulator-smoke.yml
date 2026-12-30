@@ -16,14 +16,21 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      # GitHub-hosted Linux runners may not expose /dev/kvm. Newer emulator
-      # releases require this opt-in for TCG software CPU emulation.
-      ANDROID_I_WANT_MY_TCG: "yes"
+    timeout-minutes: 45
     steps:
       - name: Checkout helper script
         uses: actions/checkout@v7
+
+      - name: Enable KVM group perms
+        # Hosted Ubuntu runners expose /dev/kvm, but the runner user cannot
+        # access it by default. Without this the emulator action falls back to
+        # TCG software emulation, which is far too slow for first-run unpack.
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm -a -w /dev/kvm
 
       - name: Resolve release tag
         env:
@@ -46,9 +53,7 @@ jobs:
           cores: 4
           emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -memory 3072
-          # TCG-only runners are very slow; extra settings writes can hit
-          # "Broken pipe". The smoke test does not depend on animation state.
-          disable-animations: false
+          disable-animations: true
           script: bash scripts/emulator-smoke.sh smoke-apk/*.apk
 
       - name: Upload smoke diagnostics
