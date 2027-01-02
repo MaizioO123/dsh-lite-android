@@ -23,6 +23,7 @@
 - 本地 API 35 x86_64 模拟器端到端（debug 0.13.3 versionCode 28 → 临时测试 APK 0.13.4 versionCode 29）：引擎就绪后自动弹出“发现新版本 0.13.4”；点“立即更新”后前台服务下载 192,417,050 字节并校验 SHA-256；首次无权限时弹引导，“去开启”进入系统授权页，允许后返回自动继续并弹出系统“Do you want to update this app?”确认页；确认后实测升级到 versionCode 29 / 0.13.4，缓存目录与更新偏好清理。另验证设置页手动“检查更新…”（含缓存复用路径）与更新后“已是最新版本”提示；release x64 全新安装可正常加载 DSH UI。
 - 修复端到端发现的两个时序问题：进度对话框关闭后窗口焦点异步恢复，导致下载完成/失败提示被跳过（`onWindowFocusChanged` / 短延迟重查）；关闭“去开启”对话框时焦点短暂回到 Activity，误清待授权标志（拆分 `onWindowFocusGained` 与 `onResume` 的授权处理）。
 - release 构建：arm64 182,012,674 字节（sha256 `6e5d1642ca085e6a9b3301df854d1e9bb3203200fb8bf07888aebe87bea4bbdd`）、x86_64 191,682,146 字节（sha256 `f7da6259cb9d088897af34b4f5857d541e7308f67409ccbea2f29629af8de22c`）；`aapt2` 确认 versionCode 28 / versionName 0.13.3、targetSdk 28、非 debuggable；`apksigner` 确认两个 APK 证书 SHA-256 与 0.13.2 相同。
+- CI：Build APK run `53290435749` 成功（version-check / unit-test / lint / build；runtime 缓存命中，`Build bundled runtimes` skipped）；Pages run `53290434175` 成功（线上 `update.json` 与本地一致）；PRoot Regression run `53290435771` 成功（约 6 分 32 秒，API 35 `google_apis` x86_64）；Release `v0.13.3` 已发布（Latest，非 Pre-release，5 资产）；Release 自动触发的 Emulator Smoke run `53291394930` 在约 2 分 9 秒通过。本地模拟器安装 release x64 后用线上 Pages 清单手动检查显示“已是最新版本 / 当前版本 v0.13.3”，清单中两个 APK URL 均返回 HTTP 200。
 
 ## [0.13.2] - 2027-01-02
 
