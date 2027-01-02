@@ -130,6 +130,35 @@ class DataBackupInstrumentedTest {
     }
 
     @Test
+    fun persistentL2sUnderUserdataIsExportedAsPortableFileContent() {
+        val root = File(parent, "userdata-persistent-l2s")
+        val dsh = File(root, "dsh").apply { mkdirs() }
+        File(root, "workspace").mkdirs()
+        val store = File(root, "l2s").apply { mkdirs() }
+        val target = File(store, ".l2s.session.v4.jsonl.zstd.8f3b1c2d.0001")
+            .apply { writeText("persistent session bytes") }
+        val sessionDir = File(dsh, "sessions/project/session-1").apply { mkdirs() }
+        val link = File(sessionDir, "session.v4.jsonl.zstd")
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+
+        val zipFile = File(parent, "persistent-l2s-backup.zip")
+        val info = zipFile.outputStream().use { out ->
+            DataBackup.export(context, out, root)
+        }
+        assertEquals(0, info.symlinks)
+        assertEquals(1, info.dereferenced)
+
+        // The backup must be portable even if the persistent l2s store is gone.
+        assertTrue(target.delete())
+        val restoredRoot = File(parent, "restored-persistent-l2s")
+        DataBackup.restore(zipFile, restoredRoot)
+        val restoredFile = File(restoredRoot, "dsh/sessions/project/session-1/session.v4.jsonl.zstd")
+        assertTrue(restoredFile.isFile)
+        assertFalse(Files.isSymbolicLink(restoredFile.toPath()))
+        assertEquals("persistent session bytes", restoredFile.readText())
+    }
+
+    @Test
     fun encryptedBackupRoundTripsAndRejectsAWrongPassword() {
         val root = File(parent, "userdata-encrypted")
         val dsh = File(root, "dsh").apply { mkdirs() }

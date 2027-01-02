@@ -10,7 +10,9 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.12.1**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.13.0**。
+>
+> **2027-01-02 更新（v0.13.0）**：把 PRoot 的 `PROOT_L2S_DIR` 从可替换的 rootfs 迁到持久目录 `files/userdata/l2s`；启动时自动迁移旧 rootfs/root/.l2s、重写会话/附件符号链接并删除旧目录，重建/导入运行时不再依赖复制 `.l2s`。备份会把持久 l2s 中的会话/附件字节展开为普通文件；`SettingsActivity` 改为 `exported=false`（静态快捷方式仍可用）；发布资产新增 `SHA256SUMS`。
 >
 > **2026-12-30 安全更新（v0.12.1）**：WebView 主页面与程序加载只接受精确的 `http://127.0.0.1:<引擎端口>`（不再放行任意 localhost 端口）；`DSHLiteDownload` / `DSHLiteUI` 的每个 bridge 方法都校验每个 WebView 会话随机生成的 256 位 token。外部 iframe 仍能看到 bridge 对象，但没有 token 无法调用。其余功能与 0.12.0 相同。
 >
@@ -30,12 +32,12 @@
 
 - **内置运行时**：Ubuntu Base 24.04.5 + Node 24.22.3 + `@deepseek-ai/dsh@0.4.0-rc.2` + Termux PRoot 5.1.107.106，随 APK 分发，首次启动在 App 私有目录解压，运行时不需要电脑、Termux 或 root。运行时去掉 Node 头文件与 source map 等非运行必需内容，减小安装包和首次解压量。
 - **官方 Web UI**：`dsh --profile web` 只监听 `127.0.0.1`，系统 WebView 全屏加载官方界面；会话、模型设置、登录、流式输出都走官方实现。
-- **运行时与用户数据分离**：运行时只读地放在 `files/runtime/rootfs`；DSH 用户数据在 `files/userdata/dsh`（绑定到 `/root/.dsh`，含配置、凭据、会话）与 `files/userdata/workspace`（绑定到 `/root/workspace`）。升级时会自动把旧版位于 rootfs 内的数据迁移出来；重建 / 升级运行时只替换运行时目录，不动用户数据。运行时切换采用“完整解压 → rename 原子切换”，失败或中断可回滚 / 恢复。**0.10.1 起，切换前还会把旧 rootfs 的 `root/.l2s`（PRoot `--link2symlink` 的实际文件存储）复制到新 rootfs 的同一路径，确保 userdata 中指向它的旧符号链接继续有效。**
+- **运行时与用户数据分离**：运行时只读地放在 `files/runtime/rootfs`；DSH 用户数据在 `files/userdata/dsh`（绑定到 `/root/.dsh`，含配置、凭据、会话）与 `files/userdata/workspace`（绑定到 `/root/workspace`）。升级时会自动把旧版位于 rootfs 内的数据迁移出来；重建 / 升级运行时只替换运行时目录，不动用户数据。运行时切换采用“完整解压 → rename 原子切换”，失败或中断可回滚 / 恢复。**0.13.0 起，PRoot `--link2symlink` 的实际文件存储位于 `files/userdata/l2s`（`PROOT_L2S_DIR`），不再随 rootfs 替换；升级时自动从旧 `rootfs/root/.l2s` 迁移并重写 userdata 与当前 rootfs 中的链接。** 0.10.1 的“切换前复制 `.l2s`”补偿逻辑已被此方案取代。
 - **用户数据备份 / 恢复（0.12.0 预览与选择性恢复）**：设置页可导出推荐的口令加密 `.dshenc` 或明文 ZIP，并从任一格式恢复；加密使用 PBKDF2-HMAC-SHA256（20 万次）+ AES-256-GCM，口令不保存，错误口令/篡改/截断不改动当前数据。恢复前先显示创建时间、App 版本、文件/目录数、登录设置文件数、工作区文件数、会话文件数；可选择**全部恢复 / 仅恢复登录与设置 / 仅恢复工作区**，未选数据保持不变。仅登录与设置替换 `.credentials.yaml`、`.anonymous-user-id` 与 `profiles/`；仅工作区只替换 `workspace/`。旧版明文 ZIP 仍兼容；外部符号链接目标会展开，`.l2s` 跨运行时保留修复继续有效。加密备份忘记口令无法找回。
 - **工作区文件导入 / 导出（0.12.0）**：设置页“导入文件到工作区（SAF）”支持多文件，同名自动追加 `-1`、`-2` 不覆盖；“导出工作区文件（SAF）”写入所选目录下新建的 `dsh-lite-workspace-<时间戳>` 文件夹，跳过符号链接，不导出工作区之外的内容。
 - **Android 分享入口（0.12.0）**：DSH Lite 出现在系统分享菜单（`ACTION_SEND` / `ACTION_SEND_MULTIPLE`，文本与任意文件 type）。分享的文本/文件保存到 `workspace/Inbox`（文本为 `shared-<时间戳>.txt`），随后打开 App，无需先启动引擎。
 - **WebView 安全加固（0.12.1）**：顶层导航和引擎返回的界面 URL 只允许精确 origin `http://127.0.0.1:<EngineState.port>`，其他本地端口、`localhost` 别名和外部站点都不会加载进 WebView；外部链接仍交给系统浏览器。`DSHLiteDownload` / `DSHLiteUI` 每个 `@JavascriptInterface` 方法要求每个 WebView 会话随机生成的 256 位 token，缺失或错误直接忽略；token 只通过 native 注入的闭包参数传递，不挂到 `window`、DOM、URL 或 Cookie。
-- **运行时更新包（0.12.0 签名）**：包为 `manifest.json` + `manifest.sig` + `rootfs-<abi>.tar.xz`。App 内置 ECDSA P-256 公钥，导入前先验证 manifest.sig（签名为 manifest.json 原始字节的 SHA256withECDSA），再校验 ABI、rootfs SHA-256 与大小。**未签名或签名不匹配的包会被拒绝**；请使用 0.12.0 或更高 Release 附带的签名运行时包。0.10.1 起切换前保留旧 `root/.l2s`、旧 rootfs 在成功后删除，失败回滚。只替换 rootfs（Node / DSH / Ubuntu），PRoot 原生库仍随 APK。
+- **运行时更新包（0.12.0 签名）**：包为 `manifest.json` + `manifest.sig` + `rootfs-<abi>.tar.xz`。App 内置 ECDSA P-256 公钥，导入前先验证 manifest.sig（签名为 manifest.json 原始字节的 SHA256withECDSA），再校验 ABI、rootfs SHA-256 与大小。**未签名或签名不匹配的包会被拒绝**；请使用 0.12.0 或更高 Release 附带的签名运行时包。0.13.0 起持久 l2s 不在 rootfs 内，运行时重建/导入无需复制旧 `.l2s`；旧 rootfs 在成功后删除，失败回滚。只替换 rootfs（Node / DSH / Ubuntu），PRoot 原生库仍随 APK。
 - **WebView 文件上传**：`<input type=file>` 通过系统文件选择器选取，支持 accept 类型与多选，取消不会卡住页面。
 - **WebView 文件下载**：下载时弹出系统“另存为”（SAF）选择器，无需存储权限；支持 HTTP(S)（带 Cookie、User-Agent、Content-Disposition 文件名）、Blob、Data URL 与 content URI。HTTP(S) / content URI 由前台下载服务写入，通知栏显示进度并支持取消，取消/失败会删除未完成的文件。Blob 按 1 MB 分块从页面读出，不再有 50 MB 限制；Data URL 分块解码；正式保存阶段均显示通知进度、可取消（准备临时文件的阶段只显示 Toast）。
 - **只读设备工具（MCP）**：原生 Kotlin 在 `127.0.0.1` 起 MCP 服务，DSH 侧用配置接入 `@deepseek-ai/dsh-mcp-client`。共 13 个只读工具：`device_info`（品牌/型号、Android 版本/SDK、ABI、屏幕分辨率/密度/刷新率、CPU 核心数与型号、内核版本、传感器、电量/充电状态/温度、存储、内存、网络、亮屏、开机时长、语言、时区、App 版本）、`installed_apps`、`notifications`、`usage_stats`、`clipboard`、`shared_files`、`photos`、`contacts_search`、`calendar_events`、`location`、`sms_search`、`call_log`、`system_info_permissions`。
@@ -75,7 +77,7 @@
 
 ## 当前状态与已知限制
 
-- **0.10.0 数据事故与 0.10.1 修复（必读）**：0.10.0 在做“重建运行时 / 导入运行时包”时会替换 `files/runtime/rootfs`。PRoot 的 `--link2symlink` 把 DSH 硬链接文件的实际内容放在 rootfs 内的 `root/.l2s`，而 DSH 的会话日志与部分附件在 `files/userdata` 中只是指向该路径的符号链接。旧 rootfs 被替换 / 删除后，这些链接变成断链，表现为会话消失。这是一个严重回归：0.10.0 的测试只验证了 `files/userdata` 目录不被删除，没有覆盖其中指向 `.l2s` 的符号链接。**0.10.1 已在切换前复制旧 `root/.l2s` 到新 rootfs 的同一路径，覆盖内置运行时重建和运行时包导入；备份也会展开有效的外部链接目标。** 但如果 0.10.0 已经删除了 `.l2s` 中的字节，本版无法还原完整日志；DSH 的会话投影缓存可能仍保留会话标题、轮次大纲和部分统计，可用于提取摘要，但不是完整原始会话。不要为了恢复而点击“重建运行时”“导入运行时更新”或恢复旧备份中的绝对符号链接。
+- **0.10.0 数据事故与 0.10.1 修复（必读）**：0.10.0 在做“重建运行时 / 导入运行时包”时会替换 `files/runtime/rootfs`。PRoot 的 `--link2symlink` 把 DSH 硬链接文件的实际内容放在 rootfs 内的 `root/.l2s`，而 DSH 的会话日志与部分附件在 `files/userdata` 中只是指向该路径的符号链接。旧 rootfs 被替换 / 删除后，这些链接变成断链，表现为会话消失。这是一个严重回归：0.10.0 的测试只验证了 `files/userdata` 目录不被删除，没有覆盖其中指向 `.l2s` 的符号链接。**0.10.1 已在切换前复制旧 `root/.l2s` 到新 rootfs 的同一路径，覆盖内置运行时重建和运行时包导入；备份也会展开有效的外部链接目标。0.13.0 进一步把 l2s 迁到 `files/userdata/l2s`，从根因上消除了对可替换 rootfs 的依赖。** 但如果 0.10.0 已经删除了 `.l2s` 中的字节，本版无法还原完整日志；DSH 的会话投影缓存可能仍保留会话标题、轮次大纲和部分统计，可用于提取摘要，但不是完整原始会话。不要为了恢复而点击“重建运行时”“导入运行时更新”或恢复旧备份中的绝对符号链接。
 - **核心功能已在 arm64 真机验证**：登录、对话、基础系统信息读取、暗色模式切换正常。
 - **沙盒隔离按设备能力自动启用**：需要内核启用 Landlock 且系统 seccomp 放行（Android 15 及更早通常不可用；Android 15 模拟器上探测子进程被 seccomp 以 SIGSYS 结束，App 自动回退）。可用时 `DSH_PERMISSION_MODE=workspace-write`，不可用时 `danger-full-access`，审批策略始终为 `ask`。沙盒只限制**文件写入**（DSH 的 bash 与文件工具），不提供网络、PID 或挂载隔离；`workspace-write` 允许会话工作区、`/tmp` 与必要设备节点，`read-only` 禁止写入。沙盒开启时 bash 不能读取 `/root/.dsh`（含凭据 / 会话）；DSH 自身的文件读取工具不受影响。旧会话的权限选择不会被自动改写，如旧会话停留在旧模式，请在会话权限选择器切换一次或新建会话。
 - 用户数据目录为 `files/userdata/dsh` 与 `files/userdata/workspace`，启动时通过 PRoot bind 回 `/root/.dsh` 与 `/root/workspace`；重建运行时只替换 `files/runtime`，不保留 guest 临时文件。
@@ -93,20 +95,21 @@
 - 无障碍服务是否保留由厂商 ROM 决定：vivo / iQOO 等可能因后台清理或安全限制名单自动关闭无障碍。请在设置页允许自启动 / 后台高耗电 / 忽略电池优化并锁定最近任务；本版提供厂商设置快捷入口与“无障碍诊断”（含 `accessibility.log`）用于确认服务是否连接。Android 没有标准的“自启动权限”可供 App 声明或弹窗申请。系统保存无障碍服务名时可能使用短格式（`包名/.Service`）或完整格式；本版两种都识别（这是兼容措施；vivo 真机实例中常见为完整格式，不能据此认定短格式就是历史误判的原因）。
 - **自动恢复无障碍（0.9.1，默认关闭）**：与 DSH Go 的 `A11yKeeper` 同理，需要一次性授予 `WRITE_SECURE_SETTINGS`（普通权限弹窗无法授予；设置页可复制 `adb shell pm grant ...` 命令，或通过 Shizuku 一键授予）。开启后，系统把 DSH Lite 从无障碍列表移除或服务长时间未连接时，会在打开 App 时写回/重绑；因此**在系统设置里关闭“屏幕读取”会被自动重新打开**，要停用请在 DSH Lite 设置页关闭此功能。强制停止 App 后无障碍仍会被系统清掉，重新打开 DSH Lite 才会恢复。未授予该权限时自动恢复不会生效，行为与之前相同。**已在 vivo V2546A / Android 17 与 iQOO Pad Pro 8.8 / Android 17 上验证：授予权限并开启后，系统清空可在数秒内写回（见下条）。**
 - **Android 17 / vivo 无障碍问题（2026-12-30 已定位；使用自动恢复规避）**：在 vivo V2546A 手机和 iQOO Pad Pro 8.8 平板上复现——系统设置详情页内打开 DSH Lite 无障碍时服务能绑定，但按返回离开详情页或应用退到后台后，vivo 会立即清空 `enabled_accessibility_services` 并把 `accessibility_enabled` 置 0；DSH Lite 进程本身存活、不崩溃。当时 `ACCESS_RESTRICTED_SETTINGS` 已经是 allow，Bitwarden 也声明 `isAccessibilityTool=false`；Bitwarden（Play 商店安装）可手动重开，DSH Lite（侧载）不行。现象高度吻合公开的 [OriginOS 侧载无障碍清理报告](https://github.com/tiddlefox/vivo-a11y-clear-on-background)（WorkingState/DelayGC；内部机制在本机未直接证实）。手动开启因此不可靠；**已实测有效的规避方案**：通过 ADB 或 Shizuku 授予 `WRITE_SECURE_SETTINGS`，在 DSH Lite 设置页开启“自动恢复无障碍”，并保持引擎运行。`DshService` 每 5 秒检查，系统清空后数秒内写回并重新绑定：平板模拟清空约 3 秒恢复、手机约 1 秒恢复。限制：保活只在引擎运行时有效；停引擎、划掉任务或强停 App 后需重新打开 DSH Lite 并启动引擎；未实现独立常驻保活（用户决定不需要）。系统无障碍开关可能短暂显示关闭，以实际绑定/手机操控为准；要在系统设置中关掉无障碍，需先在 DSH Lite 设置页关闭自动恢复。`WRITE_SECURE_SETTINGS` 授权重启后保留，但 App 不会开机自启；0.9.2 的 release 构建/配置对齐并未解决此问题。0.10.0 起设置页会在 vivo / Android 13+ 上显示专门提示和授权命令复制。
-- **运行时更新包限制**：只替换 rootfs（Node / DSH / Ubuntu），不含 PRoot 原生库；**0.12.0 起必须带有效的 `manifest.sig`（ECDSA P-256 / SHA-256，公钥内置 App）**，再校验 ABI、rootfs SHA-256、大小与条目。0.11.0 及更早的未签名运行时包会被拒绝，请使用 0.12.0 或更高 Release 附带的签名包。导入的运行时不会随 APK 升级被自动替换，直到在设置页点击“重建运行时”。0.10.1 起旧 `root/.l2s` 会保留到新 rootfs。
+- **运行时更新包限制**：只替换 rootfs（Node / DSH / Ubuntu），不含 PRoot 原生库；**0.12.0 起必须带有效的 `manifest.sig`（ECDSA P-256 / SHA-256，公钥内置 App）**，再校验 ABI、rootfs SHA-256、大小与条目。0.11.0 及更早的未签名运行时包会被拒绝，请使用 0.12.0 或更高 Release 附带的签名包。导入的运行时不会随 APK 升级被自动替换，直到在设置页点击“重建运行时”。0.13.0 起 l2s 持久存放于 `files/userdata/l2s`，运行时替换不影响它。
 - **用户数据恢复限制**：支持格式 1 的明文 ZIP / `.dshenc`；恢复只涉及 dsh/ 与 workspace/，路径穿越、未知文件和超出恢复目录的符号链接会被拒绝。恢复前显示预览，可选择全部、仅登录与设置、仅工作区；仅登录与设置替换 `.credentials.yaml`、`.anonymous-user-id` 和 `profiles/`，仅工作区替换 `workspace/`。加密备份口令至少 8 个字符且不保存，忘记口令无法恢复；错误口令或篡改不会改动当前数据，可用正确口令重试。有效的外部符号链接会在导出时展开为实际内容，恢复后不依赖运行时；失效外部链接会报告并跳过。明文 ZIP 可能泄露 API Key / 会话，请优先使用加密备份。
 - **无障碍诊断始终可用（0.9.3）**：设置页新增固定按钮“无障碍诊断（始终可用）”，即使“屏幕读取（无障碍）”当前未开启也能打开诊断并复制；诊断新增 `AccessibilityManager` 已启用服务 ID，并为受限设置状态增加多种读取方式的回退与失败原因。无障碍日志的 connected / interrupted / unbound / destroyed 事件增加进程 pid、系统 `accessibility_enabled`、原始 `enabled_accessibility_services` 与 `AccessibilityManager` 服务 ID，便于区分“系统移除设置”“同时段 unbound/重绑”和“进程被杀后新进程无法绑定”。
 - **发布构建**：从 0.9.2 起 GitHub Release 的 APK 是 release 构建（`android:debuggable=false`），与 DSH Go 一致；此前 0.8.x–0.9.1 发布的是 debug 构建。CI 仍构建 debug APK 作为开发产物。
+- **0.13.0 验证**：JVM 69 个、仪器 16 个全部通过，Android Lint 0 issues。模拟器端到端迁移：先在旧 `rootfs/root/.l2s` 放入字节并建立 userdata / workspace / rootfs 符号链接，再启动 App；`dsh.log` 记录 `l2s migrated to userdata: files=1 links=3 legacyRemoved=true`，旧目录删除、链接改写到 `files/userdata/l2s` 且字节可读，运行中的 Proot 环境变量为 `PROOT_L2S_DIR=.../files/userdata/l2s`。删除 `.complete` 强制重建运行时后，持久 l2s 字节与 userdata 链接仍有效；`SettingsActivity` 改为 `exported=false` 后，Launcher 长按“运行状态”静态快捷方式仍能打开设置页（debug 与 release 均实测）。备份/恢复测试验证 userdata/l2s 链接展开为普通文件，删除目标后仍可恢复。release x64 卸载后全新安装，`scripts/emulator-smoke.sh` 73.0 秒通过；release WebView 正常加载 DSH Preview Notice；全新安装后 Proot 环境也确认使用持久 l2s。构建产物 `versionCode 25 / versionName 0.13.0`。
 - **0.12.1 验证**：JVM 67 个、仪器 13 个全部通过，Android Lint 0 issues。调试构建在 Android 15 x86_64 模拟器真实 WebView 中验证：monitor 传入的 bridge token 为 64 位十六进制且未暴露为 window 全局；无 token 的 `appendBlobChunk` 返回 `false`；有效 token 的主题切换可改变系统状态栏。release x64 卸载后全新安装，经 `scripts/emulator-smoke.sh` 91.4 秒通过（DshService 前台、3080 端口监听），DSH 官方 UI 正常加载。构建产物 `versionCode 24 / versionName 0.12.1`。CI：Build APK run `52772118467`、Pages run `52772115511`、Release 自动触发的 Emulator Smoke run `52773277133`（2 分 37 秒）均通过。
 - **WebView bridge 残余风险（0.12.1）**：继续使用 `addJavascriptInterface`，因此对象仍对所有 frame 可见；token 使外部 / 跨源 frame 无法调用，但没有迁移到 `WebViewCompat.addWebMessageListener`。同源 XSS 或本地 DSH UI 被攻陷不在 token 防护范围内。第三方 Cookie 与 mixed content 设置未改。
 - **0.12.0 验证**：JVM 63 个、仪器测试 13 个全部通过，Android Lint 0 issues。模拟器真实 UI 验证工作区导入落盘、导出到 SAF 新建目录（含 Inbox 子目录）、系统分享文本进入 Inbox、加密备份解密后的预览与恢复范围单选、仅登录与设置恢复后工作区保持不变；另验证分享文件、未签名运行时包拒绝与选择性恢复自动化测试。0.11.0 的加密备份 / 日志轮转、0.10.1 的 `.l2s` 修复继续保留。构建产物 `versionCode 23 / versionName 0.12.0`。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
-- 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；0.12.1 release APK 为 172.44 MB（arm64）/ 181.67 MB（x86_64），相比 0.9.4 减小约 14 MB。
+- 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；0.13.0 release APK 为 172.45 MB（arm64）/ 181.68 MB（x86_64），相比 0.9.4 减小约 14 MB。
 
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.12.1-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.13.0-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
@@ -156,7 +159,7 @@ ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedX64DebugAndroidTest --stack
 bash scripts/emulator-smoke.sh app/build/outputs/apk/x64/release/app-x64-release.apk
 ```
 
-- JVM 单测 63 个（无需模拟器），覆盖文件名 / SAF 路径校验、敏感规则、主题解析、组件 ID、Landlock 探测、无障碍恢复、运行时 `.l2s` 保留、备份加密、日志轮转、签名验签与生产 arm64 签名 fixture。仪器测试 13 个，覆盖操控策略、数据备份 / 选择性恢复、工作区导入 / 分享和运行时包签名 / 未签名拒绝。
+- JVM 单测 69 个（无需模拟器），覆盖文件名 / SAF 路径校验、敏感规则、主题解析、组件 ID、Landlock 探测、无障碍恢复、l2s 持久化迁移、备份加密、日志轮转、签名验签、生产 arm64 签名 fixture 与设置页导出状态。仪器测试 16 个，覆盖操控策略、数据备份 / 选择性恢复、l2s 迁移与不可读 bind 占位目录、工作区导入 / 分享和运行时包签名 / 未签名拒绝。
 - Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 `No issues found`（0 errors / 0 warnings）。
 - `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致。
 
@@ -177,7 +180,14 @@ bash runtime/make-pack.sh
 
 产物在 `app/build/outputs/apk/<flavor>/debug/app-<flavor>-debug.apk`。运行时资产（约 170–180 MB/ABI）不进 Git，首次构建约需下载 500 MB。`make-pack.sh` 额外生成带 `manifest.sig` 的 `runtime-pack-<abi>.zip`，可通过设置页导入，无需重装 APK；未配置签名私钥时脚本会明确失败，私钥不进入仓库。
 
-本地 Android 15 x86_64 硬件加速模拟器上，卸载后全新安装 release x64，到脚本确认 DshService 前台、3080 端口监听：0.12.1 实测 91.4 秒，0.12.0 为 71.2 秒（均包含安装和首次运行时解压，存在模拟器启动波动）。
+本地 Android 15 x86_64 硬件加速模拟器上，卸载后全新安装 release x64，到脚本确认 DshService 前台、3080 端口监听：0.13.0 实测 73.0 秒，0.12.1 为 91.4 秒，0.12.0 为 71.2 秒（均包含安装和首次运行时解压，存在模拟器启动波动）。
+
+发布时将 APK 与已签名运行时包放进同一目录后生成校验和：
+
+```bash
+python3 scripts/release_checksums.py <asset-dir>
+cd <asset-dir> && sha256sum -c SHA256SUMS
+```
 
 签名：仓库不包含签名密钥。要在本地用固定签名，复制 `keystore.properties.example` 为 `app/keystore.properties` 并填入自己的 keystore；没有该文件时 debug 构建使用 Android 默认 debug keystore。没有 `keystore.properties` 的 release 构建不会签名。
 
@@ -191,6 +201,7 @@ app/                         Android App（Kotlin，单 module）
   src/test/java/...           纯逻辑 JVM 单元测试（JUnit 4）
   src/androidTest/java/...    仪器测试（策略、备份/恢复、运行时包）
   scripts/emulator-smoke.sh   发布前 x86_64 模拟器启动烟测脚本
+  scripts/release_checksums.py 生成发布资产 SHA256SUMS
 runtime/                     运行时构建脚本与 DNS 预加载
   build-runtime.sh           下载并组装 Ubuntu + Node + DSH + PRoot
   install-assets.sh          把 runtime-out 复制到 app/src/<flavor>

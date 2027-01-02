@@ -25,10 +25,11 @@ import java.util.zip.ZipOutputStream
  * stream alone cannot preserve them; restore only accepts symlinks that stay
  * inside the restored tree. Paths are validated against ZipSlip traversal.
  *
- * A symlink that points outside the userdata tree (notably PRoot's .l2s
- * hard-link store inside the runtime rootfs) cannot be restored as a link:
- * it would depend on a runtime that may later be replaced. If its target
- * exists, export the target's actual bytes under the link path instead.
+ * A symlink that points outside its exported dsh/ or workspace/ root (notably
+ * PRoot's .l2s hard-link store, whether it lives in the runtime rootfs or in
+ * files/userdata/l2s) cannot be restored as a portable link: it would depend
+ * on data outside the backup. If its target exists, export the target's actual
+ * bytes under the link path instead.
  */
 object DataBackup {
     private const val MANIFEST = "dsh-lite-backup.json"
@@ -178,7 +179,8 @@ object DataBackup {
         val execCount = intArrayOf(0)
         val dereferencedCount = intArrayOf(0)
         val skippedCount = intArrayOf(0)
-        val rootBase = root.canonicalFile.toPath()
+        val dshBase = dsh.canonicalFile.toPath()
+        val workspaceBase = workspace.canonicalFile.toPath()
         val createdAt = Instant.now().toString()
         val appVersion = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
@@ -188,8 +190,8 @@ object DataBackup {
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("workspace/"))
             zip.closeEntry()
-            addTree(zip, dsh, "dsh", rootBase, symlinks, executables, written, symlinkCount, execCount, dereferencedCount, skippedCount)
-            addTree(zip, workspace, "workspace", rootBase, symlinks, executables, written, symlinkCount, execCount, dereferencedCount, skippedCount)
+            addTree(zip, dsh, "dsh", dshBase, symlinks, executables, written, symlinkCount, execCount, dereferencedCount, skippedCount)
+            addTree(zip, workspace, "workspace", workspaceBase, symlinks, executables, written, symlinkCount, execCount, dereferencedCount, skippedCount)
             val manifest = JSONObject().apply {
                 put("format", FORMAT)
                 put("createdAt", createdAt)

@@ -1,5 +1,22 @@
 # 更新日志
 
+## [0.13.0] - 2027-01-02
+
+### 数据安全与迁移
+- **`.l2s` 持久化**：`PROOT_L2S_DIR` 从可替换的 `files/runtime/rootfs/root/.l2s` 迁到 `files/userdata/l2s`。新增 `L2sStore`：复制旧链接存储、重写 userdata 与当前 rootfs 中的绝对符号链接、验证不再引用旧目录后才删除旧 `.l2s`。userdata 扫描失败会中止迁移；rootfs 扫描忽略 PRoot bind 占位目录（如 `rootfs/system`）的不可读错误，避免阻断引擎启动。
+- 引擎启动、内置运行时重建和运行时包导入都在 rootfs 切换前准备持久 l2s；`RuntimeInstaller` 不再调用旧的 `RuntimeL2s.preserve` 复制逻辑。旧 rootfs `.l2s` 目录删除；新运行时里出现的空 `.l2s` 占位目录不再承载任何数据。
+- **备份/恢复适配**：`DataBackup` 的内部链接判定从整个 `files/userdata` 改为当前导出的 `dsh/` 或 `workspace/` 根。持久 l2s 中的会话 / 附件链接会展开为普通文件内容，删除 l2s 目标后备份仍可完整恢复；同一根内的相对符号链接保持原行为。
+
+### 安全与发布
+- **SettingsActivity 不再导出**：`android:exported="false"`。静态快捷方式由 LauncherApps 以发布者身份启动，实测长按图标的“运行状态”快捷方式仍可打开设置页。
+- **发布校验和**：新增 `scripts/release_checksums.py`，发布目录生成 `SHA256SUMS`（覆盖 APK 与已签名运行时包）；Release 附带该文件，可用 `sha256sum -c SHA256SUMS` 校验。
+
+### 测试与验证
+- JVM 单测 69 个：移除旧的 `RuntimeL2sTest`（3 个），新增 `L2sStoreTest`（4 个：复制并删除旧目录、合并与幂等、空目录、冲突保护）与 `ManifestSecurityTest`（1 个，SettingsActivity 非导出）。
+- 仪器测试 16 个：新增 `L2sStoreInstrumentedTest`（2 个：链接重写与链式存储、不可读 bind 占位目录）和 `DataBackupInstrumentedTest.persistentL2sUnderUserdataIsExportedAsPortableFileContent`；`RuntimePackInstrumentedTest` 改为验证导入运行时前迁移旧 l2s 并重写用户链接。
+- 模拟器端到端：旧布局注入后启动，日志 `l2s migrated to userdata: files=1 links=3 legacyRemoved=true`；旧目录删除、userdata/workspace/rootfs 链接改写到持久目录、字节可读；运行中的 Proot 环境 `PROOT_L2S_DIR` 为 `files/userdata/l2s`；删除 `.complete` 强制重建运行时后持久 l2s 与会话链接仍有效。SettingsActivity `exported=false` 后快捷方式实测成功。
+- release x64 卸载后全新安装：`scripts/emulator-smoke.sh` 73.0 秒通过，DSH 官方 UI 正常加载；fresh Proot 环境确认 `PROOT_L2S_DIR=files/userdata/l2s`，持久目录中有 DSH native 模块链、rootfs `.l2s` 为空。release 下 Launcher “运行状态”静态快捷方式仍打开设置页。
+
 ## [0.12.1] - 2026-12-30
 
 ### 安全

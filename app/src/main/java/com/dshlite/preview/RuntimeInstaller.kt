@@ -101,6 +101,7 @@ object RuntimeInstaller {
     fun extractIfNeeded(context: Context, onEntries: (Int) -> Unit, force: Boolean = false) {
         synchronized(lock) {
             recoverInterruptedSwitch(context)
+            migratePersistentStores(context)
             if (!force && isReady(context)) {
                 cleanupOldBackup(context)
                 log(context, "runtime already ready; skipping extraction")
@@ -149,6 +150,7 @@ object RuntimeInstaller {
                 }
                 val spec = pack.spec
                 recoverInterruptedSwitch(context)
+                migratePersistentStores(context)
                 val tmp = extractToStaging(
                     context, spec,
                     openInput = { pack.openRootfs() },
@@ -173,6 +175,22 @@ object RuntimeInstaller {
     private fun cleanupOldBackup(context: Context) {
         val backup = File(runtimeDir(context), BACKUP_DIR)
         if (backup.exists()) runCatching { backup.deleteRecursively() }
+    }
+
+    /**
+     * User data must be outside the runtime before any switch. This also
+     * migrates PRoot's link store away from the replaceable rootfs.
+     */
+    private fun migratePersistentStores(context: Context) {
+        UserData.ensureMigrated(context)
+        val migrated = L2sStore.prepare(context)
+        if (migrated.migrated) {
+            log(
+                context,
+                "l2s migrated to userdata: files=${migrated.copiedFiles} " +
+                    "links=${migrated.rewrittenLinks} legacyRemoved=${migrated.legacyRemoved}",
+            )
+        }
     }
 
     private fun extractToStaging(
@@ -262,8 +280,6 @@ object RuntimeInstaller {
         val runtime = runtimeDir(context)
         val target = rootfsDir(context)
         val backup = File(runtime, BACKUP_DIR)
-        val carried = RuntimeL2s.preserve(target, tmp)
-        if (carried > 0) log(context, "preserved $carried link-store files")
         if (backup.exists()) backup.deleteRecursively()
         if (target.exists()) {
             if (!target.renameTo(backup)) {
@@ -284,8 +300,6 @@ object RuntimeInstaller {
         val backup = File(runtime, BACKUP_DIR)
         val active = activeManifestFile(context)
         val oldManifest = runCatching { if (active.isFile) active.readText() else null }.getOrNull()
-        val carried = RuntimeL2s.preserve(target, tmp)
-        if (carried > 0) log(context, "preserved $carried link-store files")
         if (backup.exists()) backup.deleteRecursively()
         var oldMoved = false
         try {

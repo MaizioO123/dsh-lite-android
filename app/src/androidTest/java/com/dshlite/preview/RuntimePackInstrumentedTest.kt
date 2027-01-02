@@ -142,7 +142,8 @@ class RuntimePackInstrumentedTest {
             xz
         }
         // Simulate DSH userdata holding a PRoot link2symlink link into the
-        // old runtime's link store. Importing a pack must keep it resolvable.
+        // legacy runtime-rootfs link store. Importing a pack must migrate the
+        // bytes and rewrite the link before replacing rootfs.
         val oldTarget = File(
             RuntimeInstaller.rootfsDir(fake),
             "root/.l2s/.l2s.session.v4.jsonl.zstd.0123456789ab.tmp0001",
@@ -163,9 +164,11 @@ class RuntimePackInstrumentedTest {
         assertTrue(RuntimeInstaller.isReady(fake))
         assertTrue(RuntimeInstaller.isImportedRuntime(fake))
         assertTrue(File(RuntimeInstaller.rootfsDir(fake), "opt/node/bin/node").isFile)
-        val newTarget = File(RuntimeInstaller.rootfsDir(fake), "root/.l2s/${oldTarget.name}")
-        assertEquals("old session bytes", newTarget.readText())
+        val persistentStore = L2sStore.dir(fake)
+        assertEquals("old session bytes", File(persistentStore, oldTarget.name).readText())
         assertEquals("old session bytes", userLink.readText())
+        assertTrue(Files.readSymbolicLink(userLink.toPath()).toString().startsWith(persistentStore.absolutePath))
+        assertFalse(File(RuntimeInstaller.rootfsDir(fake), "root/.l2s/${oldTarget.name}").exists())
 
         val (badZip, _) = createPack("bad", rootfs, corruptHash = true)
         try {

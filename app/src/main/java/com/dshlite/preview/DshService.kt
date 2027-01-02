@@ -146,6 +146,14 @@ class DshService : Service() {
             if (!RuntimeInstaller.isReady(this)) throw IllegalStateException("运行时尚未准备完成")
             appendLog(logFile, "==== launch ====")
             UserData.ensureMigrated(this)
+            val l2s = L2sStore.prepare(this)
+            if (l2s.migrated) {
+                appendLog(
+                    logFile,
+                    "l2s migrated to userdata: files=${l2s.copiedFiles} links=${l2s.rewrittenLinks} " +
+                        "legacyRemoved=${l2s.legacyRemoved}",
+                )
+            }
             val dshData = UserData.dshDir(this)
             val workspaceData = UserData.workspaceDir(this)
             appendLog(logFile, "userdata: ${UserData.rootDir(this).absolutePath}")
@@ -236,7 +244,7 @@ class DshService : Service() {
             env["ANDROID_DATA"] = System.getenv("ANDROID_DATA") ?: "/data"
             env["PROOT_LOADER"] = "$nativeDir/libproot-loader.so"
             env["PROOT_TMP_DIR"] = tmp.absolutePath
-            env["PROOT_L2S_DIR"] = File(rootfs, "root/.l2s").absolutePath
+            env["PROOT_L2S_DIR"] = L2sStore.dir(this).absolutePath
             env["LD_LIBRARY_PATH"] = nativeDir
             env["DSH_PROOT_PID_FILE"] = prootPidFile.absolutePath
             appendLog(logFile, "launching port=$port abi=${RuntimeInstaller.detectAbi()}")
