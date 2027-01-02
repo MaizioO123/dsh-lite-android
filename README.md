@@ -93,6 +93,7 @@
 - 厂商 ROM 的后台策略差异很大，WakeLock 不能保证进程不被杀；仍需按设置页指引逐项设置。
 - 下载不支持断点续传；Blob/Data URL 的“准备临时文件”阶段没有通知进度和取消，正式开始保存后才有。
 - 手机端布局主要依赖官方 DSH Web UI 的自适应，壳层已完成键盘 / 旋转 / 安全区 / 主题同步；如需进一步微调需按具体页面反馈。
+- **Android System WebView 版本**：DSH 官方 UI 需要较新的系统 WebView。CI 的 API 30 AOSP 镜像（无 Play Store 更新）上 DSH 页面渲染为空白，uiautomator 也只暴露 WebView 节点（`PRoot Regression` 的诊断 run `53281664164`）；因此 UI 回归运行在 API 35 `google_apis` 模拟器。真机请保持 Android System WebView 更新。
 - 联系人必须提供关键词；短信/通话记录只按时间范围或关键词返回有限条数；定位只在 App 前台可用。
 - 手机操控已实现读屏 / 截图 / 手势 / 输入 / 系统按键 / 打开应用；手机操控本身不依赖 Shizuku/ADB。0.9.1 起 Shizuku/ADB 仅用于“自动恢复无障碍”的一次性授权（也可手动用 ADB 命令授予）。
 - 无障碍树读取对原生控件应用正常，但对 WebView 内部页面可能只暴露一个 WebView 节点（实测 DSH 官方 UI 与测试页读不到 DOM 文本），因此 ui_dump 可能看不到网页里的按钮文字。

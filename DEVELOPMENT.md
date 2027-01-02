@@ -178,9 +178,9 @@ bash runtime/make-pack.sh
 
 ### CI（.github/workflows/prroot-regression.yml 与 emulator-smoke.yml）
 
-- `PRoot Regression`（0.13.2 新增）在 push 到 `main`/`master`（仅 `app/src/**`、`app/build.gradle.kts`、`runtime/**`、回归脚本 / fixture、workflow 文件变化时）或手动触发：恢复 / 构建运行时缓存，编译 x86_64 debug APK，在 API 30 AOSP x86_64 模拟器（KVM）里运行 `scripts/prroot-regression-emulator.sh <apk>`。
+- `PRoot Regression`（0.13.2 新增）在 push 到 `main`/`master`（仅 `app/src/**`、`app/build.gradle.kts`、`runtime/**`、回归脚本 / fixture、workflow 文件变化时）或手动触发：恢复 / 构建运行时缓存，编译 x86_64 debug APK，在 API 35 `google_apis` x86_64 模拟器（KVM）里运行 `scripts/prroot-regression-emulator.sh <apk>`。API 30 AOSP 镜像的 WebView 把 DSH UI 渲染成空白且 uiautomator 只暴露 WebView 节点（CI run `53281664164` 诊断），因此 UI 回归固定在 API 35。
 - 回归脚本（[scripts/prroot-regression-emulator.sh](../scripts/prroot-regression-emulator.sh)）只在模拟器运行，带 `adb root` 守卫；fixture 在 [scripts/fixtures](../scripts/fixtures/README.md)。流程：记录侧栏基线 → 停引擎 → 把合成 DSH 会话日志布置成同目录 PRoot fakelink 链（可见链接 → `.l2s` 中间链接 → `.l2s` 最终文件）并加入 `workspace.json` → 用 App 自带 `libproot.so` 在 guest 中 `cat` 整份日志并与 fixture 逐字节比对 → 重启 App → 真实 DSH 侧栏会话数必须增加。`adb root`、UID / SELinux context 复用与清理（恢复原 `workspace.json`、删除 fixture）都在脚本内完成。
-- `Emulator Smoke`（Release 发布触发）现在先跑 `emulator-smoke.sh`（release APK 安装、引擎前台 / 3080 监听），再跑同一个 PRoot 回归脚本（不传 APK，复用已安装的 release 版本）。
+- `Emulator Smoke`（Release 发布触发）保持原有 API 30 release APK 引擎烟测（安装、引擎前台 / 3080 监听），不追加 UI 回归（API 30 AOSP WebView 渲染空白且不暴露 DOM）。PRoot 回归由独立的 `PRoot Regression` workflow 覆盖 debug x64；release 场景已在本地 API 35 验证。
 
 ### 发版清单
 
@@ -203,6 +203,7 @@ bash runtime/make-pack.sh
 - 自动重启每次手动启动只尝试一次；厂商 ROM 后台策略差异大，WakeLock 不能保证不被杀。
 - 下载不支持断点续传；Blob/Data URL 准备阶段无通知进度/取消。
 - 手机端布局依赖官方 Web UI 自适应；壳层处理键盘/旋转/主题同步/安全区。
+- Android System WebView 版本：CI 的 API 30 AOSP 镜像（无 Play Store 更新）上 DSH 页面渲染为空白，uiautomator 只暴露 WebView 节点（run `53281664164` 诊断）；UI 回归固定使用 API 35 `google_apis` 模拟器。真机需保持 Android System WebView 更新。
 - 联系人必须关键词；短信/通话/日历限制天数条数；定位仅前台单次；通知/相册/共享文件等只读与范围限制见上表。
 - 运行时约 1.2–1.3 GB，首次启动需要约 2 GB 可用空间；0.13.2 release APK 约 173.55 MB（arm64）/ 182.78 MB（x86_64），相比 0.9.4 约减小 13 MB（Node 头文件、文档与 source map 裁剪）。
 - 运行时更新包只替换 rootfs；PRoot 原生库仍随 APK；导入版本在“重建运行时”前覆盖内置版本。0.12.0 起只接受 schema 1、匹配 ABI、带有效 `manifest.sig`（ECDSA P-256 / SHA-256，App 内置公钥）且 rootfs SHA-256/大小校验通过的包；0.11.0 及更早的未签名包会被拒绝。0.10.1 起导入前保留旧 rootfs 的 `root/.l2s`；旧版本 0.10.0 不保留，这是会话丢失的根因。
@@ -233,7 +234,7 @@ bash runtime/make-pack.sh
 - **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
 - **体积与启动优化**：0.10.0 已移除 Node 头文件、文档与 source map，解压缓冲 256 KB；继续评估运行时与 WebView 启动优化。
 - **工程**：0.10.0 已清理 lint 到 0 warnings 并加入 6 个仪器测试；后续可继续补 Robolectric、更多覆盖与旧 API 清理。
-- ~~**PRoot 端到端防回归**~~（已完成，0.13.2）：`scripts/prroot-regression-emulator.sh` + `PRoot Regression` workflow 在模拟器上用 App 自带 PRoot 读取 fakelink 完整日志并核对字节，再用真实 DSH 侧栏验证会话列表；Release Emulator Smoke 也继续运行。**启动前 PRoot 读取自检**尚未实现，当前依赖 CI 回归与手工验证。
+- ~~**PRoot 端到端防回归**~~（已完成，0.13.2）：`scripts/prroot-regression-emulator.sh` + `PRoot Regression` workflow 在模拟器上用 App 自带 PRoot 读取 fakelink 完整日志并核对字节，再用真实 DSH 侧栏验证会话列表（CI 在 API 35 google_apis 模拟器运行）。**启动前 PRoot 读取自检**尚未实现，当前依赖 CI 回归与手工验证。
 - ~~**workspace 归属修复体验**~~（已完成，0.13.2）：设置页“修复未分组会话…”已内置规划、预览、备份、原子写、校验与自动重启（`WorkspaceRepair.kt` / `SettingsRepair.kt`）；命令行脚本保留备用。
 - **PRoot 构建可控化**：考虑缓存/镜像 proot `.deb` 或从源码构建，避免 Termux 下架固定版本导致干净缓存构建 404。
 - **存储清理**：0.13.2 只做只读统计，不提供日志 / 缓存 / `.l2s` 自动清理；孤立 `.l2s` 删除仍不做（判定依赖启发式，风险和收益不匹配）。
@@ -253,7 +254,7 @@ bash runtime/make-pack.sh
 - 2026-12-30（0.12.0）：按用户选择只做工作区文件导入/导出、备份预览/选择性恢复、运行时包签名、tap 文本/id 定位 + input_text 粘贴兜底、CI 运行时缓存、设置页拆分、发布前模拟器烟测、Android 分享入口；未做隐私截屏开关、Quick Settings 磁贴、更多 MCP 读工具等。签名运行时包公钥内置 App、私钥仅本地；选择性恢复以当前数据硬链接为底后叠加备份范围；设置页布局与生命周期保留在 SettingsActivity，业务 dialog/helper 用同包扩展函数拆分。GitHub-hosted Ubuntu runner 的 `/dev/kvm` 默认不属于 runner 用户；托管烟测必须先添加 udev 权限规则，不能据此判定“没有 KVM”而退化到 TCG。
 - 2026-12-30（0.12.1）：WebView 顶层 origin 精确到 `http://127.0.0.1:<enginePort>`；继续使用 `addJavascriptInterface`，它拿不到调用方 frame origin，因此用每个 WebView 会话的 256 位 token 作为跨 frame 防线（`webView.url` 只代表主页面，不能证明调用来源）。token 只在 native 注入的闭包或参数中传递，不放全局；外部 frame 仍可看到 bridge 对象但无法调用。后续若要由 WebView 强制按 origin 暴露接口，应迁移到 `WebViewCompat.addWebMessageListener` + `allowedOriginRules`。
 - 2027-01-02（0.13.0→0.13.1）：PRoot `--link2symlink` 存储必须同时满足“不随可替换 rootfs 丢失”和“位于 guest 可解析的同一 rootfs/bind 内”。0.13.0 曾把 l2s 集中到 `files/userdata/l2s` 并设置 `PROOT_L2S_DIR`，该目录在 rootfs 与所有 bind 之外；PRoot 的 `lstat` 会假装它是普通文件，但 `open` 返回 ENOENT，导致旧会话不可见。0.13.1 撤销集中存储、不再设置 `PROOT_L2S_DIR`，使用 PRoot 默认同目录布局（在 userdata bind 内），并在启动/切换前把旧集中存储中的可见 fakelink 实体化为普通文件。备份对旧外部链接继续展开为普通文件；同根 PRoot l2s 链随备份保留并在恢复后可解析。`SettingsActivity` 不导出、LauncherApps 静态快捷方式以发布者身份启动的安全边界保持不变。
-- 2027-01-02（0.13.2）：未分组会话修复必须“先预览、显式应用、写备份、原子替换、重新解析校验”，并拒绝预览后已变化的 `workspace.json`；只处理未归档、非空、未归属且 cwd 精确匹配默认 Workspace 主目录的会话，不自动迁移归档/空会话。会话日志用 `zstd-jni`（Android AAR 1.5.7-12，host JVM 测试用同版本 plain jar）流式读取，只读 header 与判断第二条非空行；DSH 的 `.jsonl.zstd` 约定首个 Zstandard 帧只包含 header 一行（把多行整体压成一帧会被判为损坏并隐藏会话）。本机 Windows Node 24.22.3 的 `zlib.zstdDecompressSync` 无法解压部分真实 DSH 日志帧（Unknown frame descriptor），而 zstd-jni 与手机端可读；App 因此不依赖 Node 的 zstd 行为。多项目不做新 bind、不放宽 `workspaceRoot`、不写 `workspace.json`：直接使用 `workspace/projects` 子目录，自动进入现有备份与导出；已加入或 registry 不可读时禁止物理改名。存储页只读，不提供清理，也不做 `.l2s` 孤儿删除。PRoot 防回归只在模拟器运行（脚本有 emulator / `adb root` 守卫），用真实 bundled PRoot 读取 fakelink 并用真实 DSH 侧栏会话列表验证；`PRoot Regression` workflow 覆盖 main push，`Emulator Smoke` 覆盖 release APK。fixture 由 Node 的 zstd 以两个帧（header 单独一帧）生成，并已在模拟器中由真实 DSH 接受。
+- 2027-01-02（0.13.2）：未分组会话修复必须“先预览、显式应用、写备份、原子替换、重新解析校验”，并拒绝预览后已变化的 `workspace.json`；只处理未归档、非空、未归属且 cwd 精确匹配默认 Workspace 主目录的会话，不自动迁移归档/空会话。会话日志用 `zstd-jni`（Android AAR 1.5.7-12，host JVM 测试用同版本 plain jar）流式读取，只读 header 与判断第二条非空行；DSH 的 `.jsonl.zstd` 约定首个 Zstandard 帧只包含 header 一行（把多行整体压成一帧会被判为损坏并隐藏会话）。本机 Windows Node 24.22.3 的 `zlib.zstdDecompressSync` 无法解压部分真实 DSH 日志帧（Unknown frame descriptor），而 zstd-jni 与手机端可读；App 因此不依赖 Node 的 zstd 行为。多项目不做新 bind、不放宽 `workspaceRoot`、不写 `workspace.json`：直接使用 `workspace/projects` 子目录，自动进入现有备份与导出；已加入或 registry 不可读时禁止物理改名。存储页只读，不提供清理，也不做 `.l2s` 孤儿删除。PRoot 防回归只在模拟器运行（脚本有 emulator / `adb root` 守卫），用真实 bundled PRoot 读取 fakelink 并用真实 DSH 侧栏会话列表验证；`PRoot Regression` workflow 覆盖 main push；API 30 AOSP 镜像 WebView 渲染空白且 uiautomator 不暴露 DOM，所以 UI 回归使用 API 35 google_apis，`Emulator Smoke` 仍只做 API 30 引擎烟测，release 场景在本地 API 35 验证。fixture 由 Node 的 zstd 以两个帧（header 单独一帧）生成，并已在模拟器中由真实 DSH 接受。
 - 从 0.9.2 起 GitHub Release APK 使用 release（不可调试）构建，与 DSH Go 的发布形态一致；签名密钥不变、targetSdk 仍为 28；CI 继续构建 debug APK 作为开发/检查产物。
 - 用户数据独立于运行时，重建运行时不触碰用户数据；首次升级自动迁移。
 - 手机操控默认关闭、总开关不持久化、每次动作原生确认、敏感界面拦截、不可自我操控、审计日志。

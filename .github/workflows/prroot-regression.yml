@@ -77,8 +77,10 @@ jobs:
       - name: Run PRoot regression on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
-          target: default
+          # API 30 AOSP WebView renders the DSH UI blank and exposes no DOM
+          # nodes to uiautomator; API 35 google_apis renders and exposes it.
+          api-level: 35
+          target: google_apis
           arch: x86_64
           profile: pixel_2
           cores: 4

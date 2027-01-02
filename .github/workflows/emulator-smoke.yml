@@ -54,17 +54,12 @@ jobs:
           emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -memory 3072
           disable-animations: true
-          script: |
-            bash scripts/emulator-smoke.sh smoke-apk/*.apk
-            bash scripts/prroot-regression-emulator.sh
+          script: bash scripts/emulator-smoke.sh smoke-apk/*.apk
 
       - name: Upload smoke diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: emulator-smoke-diagnostics
-          path: |
-            smoke-diagnostics.txt
-            prroot-diagnostics.txt
-            prroot-failure.png
+          path: smoke-diagnostics.txt
           if-no-files-found: ignore

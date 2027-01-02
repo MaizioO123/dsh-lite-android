@@ -9,7 +9,7 @@
 
 ### 防回归与构建
 - 新增 `scripts/prroot-regression-emulator.sh` 与 `scripts/fixtures/prreg-session.v4.jsonl.zstd`：在模拟器上把合成 DSH 会话日志布置成同目录 PRoot fakelink 链（可见链接 → `.l2s` 中间链接 → `.l2s` 最终文件）并加入 `workspace.json`，用 App 自带 `libproot.so` 读取整份日志并逐字节比对，再重启 App 验证真实 DSH 侧栏会话列表增加。脚本带模拟器 / `adb root` 守卫，完成后恢复原 `workspace.json`、清理 fixture。
-- 新增 `PRoot Regression` workflow（push main + 手动触发）：恢复/构建运行时缓存，编译 x86_64 debug APK，在 API 30 AOSP x86_64 模拟器（KVM）运行同一回归脚本。`Emulator Smoke`（Release 触发）在原有 release APK 烟测后追加运行该回归脚本。
+- 新增 `PRoot Regression` workflow（push main + 手动触发）：恢复/构建运行时缓存，编译 x86_64 debug APK，在 API 35 `google_apis` x86_64 模拟器（KVM）运行同一回归脚本。API 30 AOSP 镜像的 WebView 把 DSH UI 渲染为空白且 uiautomator 只暴露 WebView 节点，因此 `Emulator Smoke`（Release 触发）保持原有 release APK 引擎烟测，不追加 UI 回归。
 - 新增依赖 `com.github.luben:zstd-jni:1.5.7-12`（Android AAR，BSD-2-Clause；host JVM 单测使用同版本 plain jar）。注意 DSH 的 `.jsonl.zstd` 约定第一帧只包含 header 一行；整体多行压缩会被 DSH 视为损坏并隐藏会话。
 
 ### 测试与验证
