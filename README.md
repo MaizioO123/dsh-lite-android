@@ -109,6 +109,28 @@
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
 - 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；0.13.1 release APK 为 172.45 MB（arm64）/ 181.67 MB（x86_64），相比 0.9.4 减小约 14 MB。
 
+## 旧会话在“未分组”时移回 workspace
+
+DSH 0.4.0-rc.2 的官方 UI 不支持把已有会话移到另一个 workspace（拖动仅在同一组内排序），也没有对应 API。0.13.0 读取失败时被 DSH 从 workspace 归属中过滤掉的会话，恢复后会位于“未分组”。下面的脚本只补回 `workspace.json` 归属，不改会话日志、标题或归档状态：
+
+1. 在 DSH 打开一个旧会话 → 右上角“打开右侧边栏” → “New terminal” → 选择 `bash`。
+2. 在终端下载并预览：
+
+   ```bash
+   node -e "fetch('https://maizioo123.github.io/dsh-lite-android/repair-workspace.mjs').then(r=>{if(!r.ok)throw Error(r.status);return r.text()}).then(t=>require('fs').writeFileSync('/tmp/repair-workspace.mjs',t))"
+   node /tmp/repair-workspace.mjs
+   ```
+
+   脚本会列出将挂回的未归档、非空会话；归档会话、空会话、已属于其他 workspace 的会话会被跳过。
+3. 确认列表无误后应用并立即重启引擎：
+
+   ```bash
+   node /tmp/repair-workspace.mjs --apply
+   ```
+
+   回到 DSH Lite 设置页点击“重启”（或停止后启动），期间不要做新建会话 / 归档 / 置顶等 workspace 操作。重启后会话会出现在匹配的 workspace 组内。
+4. 脚本会在 `storages/workspace.json` 同目录写一个 `workspace.json.bak-<时间戳>`；如需回退可用它。脚本源码：[docs/repair-workspace.mjs](docs/repair-workspace.mjs)。
+
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
