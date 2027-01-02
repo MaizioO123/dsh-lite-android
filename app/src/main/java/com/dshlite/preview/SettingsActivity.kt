@@ -245,6 +245,33 @@ class SettingsActivity : Activity() {
         }
         column.addView(workspaceNote)
 
+        val repairWorkspaceButton = Button(this).apply {
+            text = "修复未分组会话…"
+            setOnClickListener { confirmWorkspaceRepair() }
+        }
+        column.addView(repairWorkspaceButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        val projectsButton = Button(this).apply {
+            text = "项目工作区…"
+            setOnClickListener {
+                if (isDataBusy()) {
+                    Toast.makeText(this@SettingsActivity, "当前有其它数据操作在进行，请稍后再试", Toast.LENGTH_SHORT).show()
+                } else {
+                    startActivity(Intent(this@SettingsActivity, ProjectsActivity::class.java))
+                }
+            }
+        }
+        column.addView(projectsButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        val storageButton = Button(this).apply {
+            text = "存储占用（只读）…"
+            setOnClickListener { startActivity(Intent(this@SettingsActivity, StorageActivity::class.java)) }
+        }
+        column.addView(storageButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
         val logButton = Button(this).apply {
             text = "查看 / 复制 / 分享日志"
             setOnClickListener { showLogDialog() }
@@ -657,7 +684,8 @@ class SettingsActivity : Activity() {
 
     // ---- user-data backup / restore, runtime update pack, and log export ----
 
-    internal fun isDataBusy(): Boolean = rebuilding || dataOp != null || workspaceOpRunning
+    internal fun isDataBusy(): Boolean =
+        rebuilding || dataOp != null || workspaceOpRunning || WorkspaceFiles.importRunning
 
     internal fun engineActive(): Boolean =
         EngineState.phase == "running" || EngineState.phase == "starting"
@@ -1104,6 +1132,7 @@ class SettingsActivity : Activity() {
         internal const val OP_BACKUP = "backup"
         internal const val OP_RESTORE = "restore"
         internal const val OP_RUNTIME = "runtime"
+        internal const val OP_REPAIR = "repair"
         private val DARK_BG = Color.parseColor("#111318")
         internal val DARK_TEXT = Color.parseColor("#E6E8EC")
         private val DARK_SUBTEXT = Color.parseColor("#A0A8B5")

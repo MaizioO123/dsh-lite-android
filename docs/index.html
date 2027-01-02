@@ -67,7 +67,7 @@
 <body>
 <header>
   <h1>DSH Lite for Android</h1>
-  <div class="ver">v0.13.1</div>
+  <div class="ver">v0.13.2</div>
   <p class="sub">把 <strong>DeepSeek Harness</strong> 装进 Android 手机和平板：离线自带 Ubuntu + Node + DSH 运行时，界面就是官方 Web UI；另加设备信息/数据读取工具和可选的手机操控（默认关闭，每次动作弹窗确认，敏感界面拦截）。</p>
   <div class="badges">
   <span class="badge">DSH 0.4.0-rc.2</span>
@@ -105,6 +105,10 @@
     <li><strong>工作区文件与分享入口（0.12.0）</strong>：设置页通过 SAF 导入多文件到 <code>/root/workspace</code>（同名自动追加序号，不覆盖）或导出整个工作区到新建时间戳目录（跳过符号链接）。DSH Lite 也作为系统分享目标，分享的文本 / 文件保存到 <code>workspace/Inbox</code> 后打开 App。</li>
     <li><strong>WebView 安全加固（0.12.1）</strong>：顶层导航和引擎返回的界面 URL 只允许精确 origin <code>http://127.0.0.1:&lt;引擎端口&gt;</code>；其他本地端口、<code>localhost</code> 别名和外部站点不再加载进 WebView。JS bridge 的每个方法都校验每个 WebView 会话随机生成的 256 位 token，缺失或错误直接忽略；token 不挂到全局、DOM、URL 或 Cookie。对象本身仍对所有 frame 可见（<code>addJavascriptInterface</code> 行为），没有 token 无法调用。</li>
     <li><strong>.l2s 回归修复（0.13.1）</strong>：0.13.0 把 PRoot 链接存储集中到 <code>files/userdata/l2s</code> 后，link2symlink 目标位于 rootfs 和所有 bind 挂载之外；PRoot 的 <code>lstat</code> 仍把 fakelink 伪装成普通文件，但 <code>open</code> 返回 ENOENT，导致旧会话消失。0.13.1 不再设置 <code>PROOT_L2S_DIR</code>，把旧集中存储中的 fakelink 实体化为普通文件并删除旧目录；后续新会话由 PRoot 默认布局保存在 userdata 内，重建运行时不受影响。旧会话数据与标题保留；0.13.0 已从 workspace 归属中过滤掉的会话会显示在“未分组”（或归档）中。</li>
+    <li><strong>未分组会话修复（0.13.2）</strong>：设置页“修复未分组会话…”先停止引擎并预览，只处理未归档、非空、当前不属于任何 Workspace 且 header cwd 精确匹配某个 Workspace 默认环境主目录的会话；按 <code>workspaceIds</code> 顺序挂回第一个匹配项。应用前若 <code>workspace.json</code> 已变化会拒绝写入；只改归属与 <code>updatedAt</code>，先写同目录 <code>.bak-&lt;时间戳&gt;</code>，原子替换并校验，失败恢复原文件，完成后自动重启。zstd 会话日志用打包的 zstd-jni 流式读取，不改会话日志、标题与归档状态。</li>
+    <li><strong>项目工作区（0.13.2）</strong>：设置页“项目工作区…”管理 <code>workspace/projects/&lt;名称&gt;</code>（guest <code>/root/workspace/projects/&lt;名称&gt;</code>），可新建、复制 guest 路径、导入文件（同名追加序号）和重命名未加入 DSH Workspace 的项目。沿用现有工作区 bind、沙箱授权、备份与导出，不新增 bind；已加入 DSH Workspace 的项目只允许在官方 UI 改标题，App 不写 Workspace 记录。DSH 可以直接把该嵌套路径添加为 Workspace，新会话默认 cwd 就是项目目录。</li>
+    <li><strong>存储占用（0.13.2，只读）</strong>：设置页“存储占用（只读）…”在后台统计运行时 rootfs、旧/临时残留、日志、缓存/临时、WebView 数据、DSH 配置/会话/凭据、工作区（含 Inbox 与项目）、其中项目目录、旧集中式 <code>.l2s</code>（如存在）以及设备可用/总空间。没有清理按钮，不跟随符号链接，不访问 <code>/sdcard</code>，不会修改或删除任何文件；同目录 <code>.l2s</code> 计入所在目录，不做孤儿分析或删除。</li>
+    <li><strong>PRoot 端到端防回归（0.13.2）</strong>：新增 <code>scripts/prroot-regression-emulator.sh</code>、<code>PRoot Regression</code> workflow，并在 Release 的 Emulator Smoke 之后继续运行。它在模拟器上把一个合成 DSH 会话日志布置成 PRoot 同目录 fakelink 链（可见链接 → <code>.l2s</code> 中间链接 → <code>.l2s</code> 最终文件），用 App 自带 PRoot 读取整份日志并逐字节比对，再重启真实 DSH 验证侧栏会话列表增加一项。脚本写了 <code>adb root</code> 守卫，拒绝在实体设备上运行。</li>
     <li><strong>设置导出收紧与发布校验和（0.13.0）</strong>：<code>SettingsActivity</code> 改为 <code>exported=false</code>；静态快捷方式由系统以发布者身份启动，仍可打开设置页。发布目录提供 <code>SHA256SUMS</code>，可用 <code>sha256sum -c</code> 校验 APK 与运行时包。</li>
     <li><strong>运行时独立更新（0.12.0 签名）</strong>：包为 <code>manifest.json</code> + <code>manifest.sig</code> + <code>rootfs-&lt;abi&gt;.tar.xz</code>。App 内置 ECDSA P-256 公钥，导入前先验签（SHA256withECDSA），再校验 ABI / SHA-256 / 大小；未签名或签名不匹配的包会被拒绝，请使用 0.12.0 或更高 Release 附带的签名运行时包。0.13.1 起 l2s 与用户文件同在 userdata 的同一 bind 挂载内，运行时切换不会破坏它；只替换 rootfs，PRoot 原生库仍随 APK。</li>
     <li><strong>保活与自动恢复</strong>：运行期间默认持有 PARTIAL_WAKE_LOCK（可关闭），引擎异常退出 3 秒后自动重启一次；设置页提供按厂商 ROM 的后台保活指引。</li>
@@ -130,7 +134,7 @@
   </ul>
 
   <div class="note">
-    <strong>0.10.0 数据事故与 0.13.1 回归修复</strong>：0.10.0 重建 / 导入运行时替换 rootfs 时，删除了 PRoot <code>--link2symlink</code> 的实际文件存储 <code>root/.l2s</code>；DSH 在 userdata 中保存的会话日志与部分附件是指向它的符号链接，于是变成断链、会话消失。0.10.1 在切换前复制旧 <code>.l2s</code> 到新 rootfs 的同一路径，且 ZIP 备份会展开有效的外部符号链接目标。0.13.0 曾把 l2s 集中到 <code>files/userdata/l2s</code>，但该目录在 bind 挂载之外，PRoot 对 fakelink 的 <code>lstat</code> 成功而 <code>open</code> 失败，导致旧会话再次不可见；0.13.1 已改为 PRoot 默认的同目录布局，使会话与 l2s 链一起留在 userdata 内。0.10.0 已经删除的字节无法由升级恢复，残留投影缓存可能保留标题与轮次摘要。v0.10.0 Release 已标记为 Pre-release，请直接使用 v0.13.1。
+    <strong>0.10.0 数据事故与 0.13.1 回归修复</strong>：0.10.0 重建 / 导入运行时替换 rootfs 时，删除了 PRoot <code>--link2symlink</code> 的实际文件存储 <code>root/.l2s</code>；DSH 在 userdata 中保存的会话日志与部分附件是指向它的符号链接，于是变成断链、会话消失。0.10.1 在切换前复制旧 <code>.l2s</code> 到新 rootfs 的同一路径，且 ZIP 备份会展开有效的外部符号链接目标。0.13.0 曾把 l2s 集中到 <code>files/userdata/l2s</code>，但该目录在 bind 挂载之外，PRoot 对 fakelink 的 <code>lstat</code> 成功而 <code>open</code> 失败，导致旧会话再次不可见；0.13.1 已改为 PRoot 默认的同目录布局，使会话与 l2s 链一起留在 userdata 内。0.10.0 已经删除的字节无法由升级恢复，残留投影缓存可能保留标题与轮次摘要。v0.10.0 Release 已标记为 Pre-release，请直接使用 v0.13.2。
   </div>
 
   <h2>技术架构</h2>
@@ -151,14 +155,14 @@
   <h2>安装</h2>
   <ul>
     <li>到 <a href="https://github.com/MaizioO123/dsh-lite-android/releases">Releases</a> 下载：手机 / 平板选 <code>arm64</code>，x86_64 模拟器选 <code>x86_64</code>。</li>
-    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.13.1-arm64.apk</code>。</li>
+    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.13.2-arm64.apk</code>。</li>
     <li>首次启动等待解压（模拟器约 74 秒，约 1.3 GB，需约 2 GB 可用空间），进入官方 UI 后点 Add API Key 或 Sign in。</li>
   </ul>
 
   <div class="note">
     <strong>使用注意</strong>：核心功能已在 arm64 真机验证（登录、对话、基础系统信息读取、暗色模式）。
     <strong>沙盒隔离按设备能力自动启用</strong>：Android 16+（内核启用 Landlock 且系统 seccomp 放行）默认 <code>workspace-write</code>；旧系统自动回退为 <code>danger-full-access</code>，审批策略保持 ask（新会话生效）。
-    0.13.1 已通过 70 个 JVM 单测、17 个模拟器仪器测试、lint 0 issues 与 CI Emulator Smoke；回归覆盖 0.13.0 集中 l2s 的会话恢复 / 不可读 bind 占位目录 / 运行时重建、同目录 l2s 链的备份恢复、PRoot 5.1.107.107 干净缓存构建、WebView origin 白名单 / bridge token、加密备份 / 预览 / 选择性恢复、工作区导入导出来源、分享入口、运行时包签名 / 未签名拒绝、日志轮转。
+    0.13.2 在 0.13.1 基础上新增未分组会话修复、项目工作区与只读存储占用；JVM 单测 85 个、仪器测试 17 个（Android 15 x86_64 模拟器）、Android Lint 0 issues。PRoot 回归在全新安装的 release x64 上通过：真实 PRoot 读取同目录 fakelink 日志与 fixture 逐字节一致，重启后真实 DSH 侧栏会话列表增加。
     仍为自用项目，更多限制见 GitHub README。
   </div>
 

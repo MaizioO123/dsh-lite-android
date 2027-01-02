@@ -15,6 +15,10 @@ import java.util.Locale
 
 /** SAF import/export for the DSH workspace, plus Android share-sheet inbox. */
 object WorkspaceFiles {
+    /** True while the Projects screen imports files; Settings' data-op guard includes it. */
+    @Volatile
+    var importRunning: Boolean = false
+
     data class ImportResult(
         val imported: Int,
         val skipped: Int,

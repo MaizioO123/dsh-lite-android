@@ -17,9 +17,9 @@
 - 运行时：`files/runtime/rootfs`（只读视为可替换部件）；由 `runtime/build-runtime.sh` 在 Linux/WSL 里构建，产物不进 Git，CI 每次重建。
 - 用户数据（独立于运行时）：
   - `files/userdata/dsh` → 启动时通过 PRoot bind 到 `/root/.dsh`（DSH_HOME：配置、凭据、会话）
-  - `files/userdata/workspace` → bind 到 `/root/workspace`
+  - `files/userdata/workspace` → bind 到 `/root/workspace`（0.13.2 起项目目录 `projects/<名称>` 是它的子目录，不新增 bind）
 - 升级首次启动自动迁移旧 `rootfs/root/.dsh` 与 `rootfs/root/workspace`：优先 rename，失败则复制后切换；只在目标为空时迁移，不覆盖已有数据；迁移失败阻止替换运行时。
-- 重建 / 升级运行时：完整解压到 `rootfs.tmp`、写 `.complete`、rename 原子切换；旧运行时保留为 `rootfs.old` 直到成功，失败回滚；中断后下次可恢复。重建运行时不再备份/恢复用户数据。**0.13.0 起 PRoot `--link2symlink` 的实际文件存储（`PROOT_L2S_DIR`）在 `files/userdata/l2s`，不在 rootfs**；切换 rootfs 只动运行时，旧 `RuntimeL2s.preserve` 复制逻辑已移除。升级时由 `L2sStore` 在启动/切换前迁移旧 rootfs `.l2s`、重写 userdata 与当前 rootfs 的链接并删除旧目录；运行时包里的 `root/.l2s` 只是空占位，不再承载数据。
+- 重建 / 升级运行时：完整解压到 `rootfs.tmp`、写 `.complete`、rename 原子切换；旧运行时保留为 `rootfs.old` 直到成功，失败回滚；中断后下次可恢复。重建运行时不触碰用户数据。**0.13.1 起不再设置 `PROOT_L2S_DIR`，PRoot `--link2symlink` 的中间/最终文件使用默认同目录布局，位于 `files/userdata` 的 dsh/workspace（0.13.2 起还有 workspace/projects）内，不随 rootfs 替换**；`L2sStore` 在启动/切换前把旧 `rootfs/root/.l2s` 或 0.13.0 集中 `files/userdata/l2s` 中的可见 fakelink 实体化为普通文件并删除旧目录；运行时包里的 `root/.l2s` 只是空占位或不存在，不再承载数据。
 - 启动页主题优先读取 `userdata/dsh` 的 `ui-theme.preference`，兼容旧 rootfs 路径。
 
 ## 3. 引擎生命周期、保活与日志
@@ -112,6 +112,7 @@
 - **0.13.0（2027-01-02）l2s 持久化 / 导出收紧 / 发布校验和**：删除 `RuntimeL2s.kt`，新增 `L2sStore.kt`：`PROOT_L2S_DIR` 改为 `files/userdata/l2s`；`prepare()` 先确保持久目录，再迁移旧 `rootfs/root/.l2s`（复制链式存储、重写 userdata 与当前 rootfs 中绝对链接、验证无残留后删除旧目录）。userdata 扫描严格（失败即中止），rootfs 扫描忽略 PRoot bind 占位目录（如 `rootfs/system` 权限 000）的不可读错误，避免阻断引擎。`DshService` 在 `UserData.ensureMigrated` 后调用 `L2sStore.prepare` 并设置新 `PROOT_L2S_DIR`；`RuntimeInstaller` 在重建/导入切换前调用 `UserData.ensureMigrated` + `L2sStore.prepare`，移除 `RuntimeL2s.preserve` 调用。`DataBackup` 的内部链接判定从整个 userdata 改为当前导出根（`dsh` 或 `workspace`），因此 `files/userdata/l2s` 目标会展开为普通文件；根内相对链接保持原行为。`SettingsActivity` 改为 `exported=false`；新增 `scripts/release_checksums.py` 生成发布用 `SHA256SUMS`（APK + 已签名运行时包）。
 - **0.13.1（2027-01-02）l2s 回归修复 + PRoot 升级**：用户真机（vivo V2546A / Android 17，0.13.0）反馈旧会话消失。先通过设置页导出临时明文 ZIP（本地私有 `dsh-lite-build/phone-0130-backup.zip`，手机副本已删除）：5 个会话字节（2 个空会话）与投影缓存都在，21 个 l2s 链接全部展开、无断链；`workspace.json` 只剩升级后新会话 ID。根因是 0.13.0 的集中 `PROOT_L2S_DIR=files/userdata/l2s` 位于 rootfs 与所有 bind 挂载之外：模拟器用真实备份数据复现，普通文件会话可列出，改成指向集中 l2s 的 fakelink 后立即消失；直接用 App 自带 PRoot 验证 fakelink 的 `lstat` 仍显示普通文件/818743 字节，但 `head` 返回 `No such file or directory`。0.13.1 重写 `L2sStore`：启动/运行时切换前，把指向旧 `rootfs/root/.l2s` 或集中 `files/userdata/l2s` 的可见符号链接用宿主解析出的最终字节原子实体化为普通文件，再删除旧存储；`DshService` 不再设置 `PROOT_L2S_DIR`，之后 PRoot 默认把 l2s 中间/最终文件放在原文件同目录（userdata bind 内），与 rootfs 替换解耦。`RuntimeInstaller` 仍在切换前调用同一迁移。备份保留同根内 PRoot 默认 l2s 链（用户链接 + 中间链接 + 最终文件）。PRoot 固定版本从下架的 5.1.107.106 升级到 5.1.107.107，更新两个 deb 的 SHA-256；本地重建两个 ABI 运行时并由原 ECDSA 密钥重签，runtime 不再创建 `root/.l2s` 占位目录。
 - **0.13.1 验证（2027-01-02）**：JVM 70 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例跳过，Linux CI 运行）、仪器测试 17 个（模拟器，0 失败 0 跳过）、lint `No issues found`。模拟器真实 0.13.0 → 0.13.1 覆盖升级（`adb install -r`，未卸载）：0.13.0 侧栏只有普通文件会话，缺失集中 l2s fakelink 会话；升级后 `extract.log` 记录 `l2s materialized for PRoot: links=4 storesRemoved=2 skipped=0 remaining=0`，随后重新解压新运行时；会话文件变为普通文件、zstd 魔数可读，PRoot 进程环境无 `PROOT_L2S_DIR`，侧栏“未分组”恢复两个旧会话。另验证：同目录 fakelink 重启后能被 DSH 列出；删除 `.complete` 强制重解压运行时后同目录 l2s 链与会话仍在；release x64 全新安装 38.2 秒到 DshService 前台 + 3080 监听（手动轮询，不含脚本 20 秒预等待）。两个运行时包用原 ECDSA 密钥重签、用 App 公钥 `openssl` 验证 `Verified OK`；APK 证书 SHA-256 仍为 `15756aaf...94fae`。CI：Build APK run `53248578236` 成功（version-check / unit-test / lint / build；runtime 缓存未命中，`Build bundled runtimes` 实际执行并成功），Pages run `53248577022` 成功。Release v0.13.1 已发布（Latest，非 Pre-release，5 资产，tag 指向 `01d23b4`）；Release 自动触发的 Emulator Smoke run `53250027796` 在 2 分 35 秒通过。
+- **0.13.2 验证（2027-01-02）**：JVM 单测 85 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例按宿主能力跳过）；仪器测试 17 个（本地 Android 15 x86_64 模拟器，`ANDROID_SERIAL=emulator-5554`，0 失败 0 跳过）；Android Lint 0 errors / 0 warnings。模拟器真实 UI：修复按钮预览显示将挂回 2 个会话，跳过已归档 / 已归属 / 空会话各 1 个；应用并重启后 `workspace.json` 写入两个会话 ID、生成 `workspace.json.bak-...`，约 8 秒引擎恢复 ready，侧栏两个会话回到 `workspace` 组且“未分组”消失（单测断言只改归属，不碰会话日志、标题与归档状态）。项目页实测：新建 `test-project`、导入 `proj-import.txt`、重命名 `test-renamed` 后文件保留；手工加入 DSH Workspace 记录（模拟官方添加）后项目页显示“DSH Workspace：Test Project”并拒绝目录重命名；DSH 侧栏出现 Test Project，并从该嵌套路径新建会话，会话 header `cwd=/root/workspace/projects/test-renamed`。只读存储页显示 rootfs / 残留 / 日志 / 缓存 / WebView / dsh / workspace / projects / 旧集中式 `.l2s` / 设备空间与跳过计数，页面未修改文件。PRoot 回归脚本已在本地（WSL 调用 Windows adb 的路径适配包装）通过：PRoot 读取 fixture 字节一致，真实 DSH 侧栏 session action 标记 4→6；移除 `.credentials.yaml` 的模拟无登录场景下侧栏仍可用。最终 CI 运行号见 CHANGELOG。
 - **未分组会话归属工具（0.13.1 后续）**：DSH 0.4.0-rc.2 的 UI 只允许同一 workspace 内排序，没有把已有会话移到另一个 workspace 的 API。`docs/repair-workspace.mjs` 可在 DSH 右侧终端以 Node 运行：读取会话头 `cwd`，把未归档、非空、未归属任何 workspace 的会话挂到匹配的 workspace；跳过空会话和归档会话，原子写 `workspace.json` 并保留 `.bak-<时间戳>`，不改会话日志/标题。模拟器验证：两条旧会话从 Un-grouped 移入 workspace，设置页“重启”后仍生效。
 - **0.13.0 CI 最终状态（2027-01-02 11:32–11:40 +08）**：Build APK run `53242506958` 成功（version-check / unit-test / lint / build；runtime 缓存命中，`Build bundled runtimes` skipped）；Pages run `53242505527` 成功；Release v0.13.0（tag 指向 `1fbb016`）发布自动触发的 Emulator Smoke run `53243088092` 成功（smoke job 2 分 34 秒；KVM + DshService `isForeground=true` + 3080 监听）。Release 已发布为 Latest（非 Pre-release），5 个资产：两个 APK、两个已签名 runtime pack 与 `SHA256SUMS`。
 - **0.13.0 构建注意（已在 0.13.1 解决）**：0.13.0 发布时 Termux 已下架 `proot 5.1.107.106`，干净缓存的 `runtime/build-runtime.sh` 会 404，当时为保留 runtime 缓存把 `runtime/README.md` 临时恢复为 0.10.1 历史说明，CI 依赖旧 `runtime-out` 缓存。0.13.1 已把 `PROOT_VERSION` 升到 `5.1.107.107`、更新两个 deb 的 SHA-256、重建并重签两个 ABI 运行时，且更新 `runtime/README.md`；CI runtime 缓存 key 随 `runtime/**` 变化，必须从零重建。
@@ -151,8 +152,8 @@ python3 scripts/check_version.py
 ./gradlew :app:connectedX64DebugAndroidTest --stacktrace --no-daemon   # 需要 x86_64 模拟器
 ```
 
-- JVM 单元测试（69 个）：`FileNamesTest`（7）、`SafePathsTest`（4）、`SensitiveRulesTest`（6）、`StartupThemeTest`（6）、`ComponentIdsTest`（6）、`SandboxProbeOutputTest`（6）、`KeeperPlanTest`（6）、`DeviceHintsTest`（2）、`RuntimeSpecTest`（4）、`L2sStoreTest`（4：迁移复制/删除、合并幂等、空目录、冲突保护）、`BackupCryptoTest`（4）、`LogFilesTest`（3）、`DshServiceRobolectricTest`（2）、`RuntimeSignatureTest`（4）、`WebViewSecurityTest`（4）、`ManifestSecurityTest`（1，SettingsActivity 非导出）。Robolectric 4.14.1 的下载锁与缓存被重定向到 `app/build/robolectric-home`（测试 JVM 的 `user.home`），不依赖用户主目录写权限。
-- 仪器测试（16 个，AndroidX Test / `connectedX64DebugAndroidTest`）：`ControlPolicyInstrumentedTest`（2）、`DataBackupInstrumentedTest`（6，含加密往返、错误口令、选择性恢复、持久 l2s 展开）、`L2sStoreInstrumentedTest`（2，符号链接迁移、不可读 bind 占位目录）、`RuntimePackInstrumentedTest`（3，导入前迁移旧 l2s、签名与未签名拒绝）、`WorkspaceFilesInstrumentedTest`（3，导入不覆盖、分享文本、分享文件）。CI 当前不运行仪器测试，需要在本地模拟器执行；运行前务必设置 `ANDROID_SERIAL=emulator-5554`，否则 Gradle 会把其他已连接设备也纳入并卸载其上的 App。
+- JVM 单元测试（85 个，Linux CI 运行；本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例按宿主能力跳过）：在 0.13.1 的 70 个基础上新增 `WorkspaceRepairTest`（6：plain / zstd 会话头、各跳过原因、应用与备份、过期计划拒绝、损坏 workspace.json、空计划）、`ProjectsTest`（5：名称校验、创建 / 重命名、已注册保护、不可读 registry、符号链接忽略）与 `StorageReportTest`（4：统计、缺失路径、不跟随符号链接、字节格式化）；`L2sStoreTest` 现为 5 个。Robolectric 4.14.1 的下载锁与缓存被重定向到 `app/build/robolectric-home`（测试 JVM 的 `user.home`），不依赖用户主目录写权限。
+- 仪器测试（17 个，AndroidX Test / `connectedX64DebugAndroidTest`；2027-01-02 在本地 Android 15 x86_64 模拟器重跑 17 / 17 通过，0 跳过）：`ControlPolicyInstrumentedTest`（2）、`DataBackupInstrumentedTest`（7，含加密往返、错误口令、选择性恢复、持久 l2s 展开与同根 PRoot l2s 链）、`L2sStoreInstrumentedTest`（2，符号链接迁移、不可读 bind 占位目录）、`RuntimePackInstrumentedTest`（3，导入前迁移旧 l2s、签名与未签名拒绝）、`WorkspaceFilesInstrumentedTest`（3，导入不覆盖、分享文本、分享文件）。CI 的 build.yml 不运行仪器测试，需要在本地模拟器执行；运行前务必设置 `ANDROID_SERIAL=emulator-5554`，否则 Gradle 会把其他已连接设备也纳入并卸载其上的 App。
 - Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）、`GradleDependency` / `AndroidGradlePluginVersion`（本地 SDK/AGP 工具链有意固定）；当前 **0 errors / 0 warnings**。
 - 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
 
@@ -174,6 +175,12 @@ bash runtime/make-pack.sh
 - `lint`（`lintArm64Debug`，上传 lint 报告）
 - `build`（`needs` 上面三项全部通过；重新构建运行时、编译两个 ABI、上传 `dsh-lite-debug-apks`）
 - Actions 均已使用 Node 24 版本：checkout@v7、setup-java@v6、setup-node@v7、setup-gradle@v6、upload-artifact@v7。
+
+### CI（.github/workflows/prroot-regression.yml 与 emulator-smoke.yml）
+
+- `PRoot Regression`（0.13.2 新增）在 push 到 `main`/`master`（仅 `app/src/**`、`app/build.gradle.kts`、`runtime/**`、回归脚本 / fixture、workflow 文件变化时）或手动触发：恢复 / 构建运行时缓存，编译 x86_64 debug APK，在 API 30 AOSP x86_64 模拟器（KVM）里运行 `scripts/prroot-regression-emulator.sh <apk>`。
+- 回归脚本（[scripts/prroot-regression-emulator.sh](../scripts/prroot-regression-emulator.sh)）只在模拟器运行，带 `adb root` 守卫；fixture 在 [scripts/fixtures](../scripts/fixtures/README.md)。流程：记录侧栏基线 → 停引擎 → 把合成 DSH 会话日志布置成同目录 PRoot fakelink 链（可见链接 → `.l2s` 中间链接 → `.l2s` 最终文件）并加入 `workspace.json` → 用 App 自带 `libproot.so` 在 guest 中 `cat` 整份日志并与 fixture 逐字节比对 → 重启 App → 真实 DSH 侧栏会话数必须增加。`adb root`、UID / SELinux context 复用与清理（恢复原 `workspace.json`、删除 fixture）都在脚本内完成。
+- `Emulator Smoke`（Release 发布触发）现在先跑 `emulator-smoke.sh`（release APK 安装、引擎前台 / 3080 监听），再跑同一个 PRoot 回归脚本（不传 APK，复用已安装的 release 版本）。
 
 ### 发版清单
 
@@ -197,7 +204,7 @@ bash runtime/make-pack.sh
 - 下载不支持断点续传；Blob/Data URL 准备阶段无通知进度/取消。
 - 手机端布局依赖官方 Web UI 自适应；壳层处理键盘/旋转/主题同步/安全区。
 - 联系人必须关键词；短信/通话/日历限制天数条数；定位仅前台单次；通知/相册/共享文件等只读与范围限制见上表。
-- 运行时约 1.2–1.3 GB，首次启动需要约 2 GB 可用空间；0.13.0 release APK 约 172.45 MB（arm64）/ 181.68 MB（x86_64），相比 0.9.4 约减小 14 MB（Node 头文件、文档与 source map 裁剪）。
+- 运行时约 1.2–1.3 GB，首次启动需要约 2 GB 可用空间；0.13.2 release APK 约 173.55 MB（arm64）/ 182.78 MB（x86_64），相比 0.9.4 约减小 13 MB（Node 头文件、文档与 source map 裁剪）。
 - 运行时更新包只替换 rootfs；PRoot 原生库仍随 APK；导入版本在“重建运行时”前覆盖内置版本。0.12.0 起只接受 schema 1、匹配 ABI、带有效 `manifest.sig`（ECDSA P-256 / SHA-256，App 内置公钥）且 rootfs SHA-256/大小校验通过的包；0.11.0 及更早的未签名包会被拒绝。0.10.1 起导入前保留旧 rootfs 的 `root/.l2s`；旧版本 0.10.0 不保留，这是会话丢失的根因。
 - 用户数据恢复支持格式 1 的明文 ZIP 与 `.dshenc`；恢复全部或所选范围（SETTINGS_LOGIN 仅 `.credentials.yaml`、`.anonymous-user-id`、`profiles/`；WORKSPACE 仅 `workspace/`）。选择性恢复以当前数据硬链接为底、叠加所选范围后原子切换，未选数据保留；绝对或越界符号链接被拒绝。加密备份口令至少 8 个字符且不保存，忘记口令无法恢复；错误口令、密文篡改或截断会被 GCM 拒绝且不改动当前数据。仅当备份里存在设置文件/工作区文件时才显示对应范围，避免用空范围清空当前数据。旧版 0.10.0 生成且含绝对 `.l2s` 链接的备份仍会被拒绝。
 - 工作区导入不覆盖同名文件，自动追加 `-1`…；导出只处理普通文件/目录并跳过符号链接，无法导出工作区外的链接目标。分享入口固定写入 `workspace/Inbox`，文本为 UTF-8 `.txt`，文件保留显示名并自动重名；分享目标由系统分享菜单或显式 Intent 触发，不执行导入文件。SAF 导出需要目录提供者允许写操作。
@@ -226,9 +233,11 @@ bash runtime/make-pack.sh
 - **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
 - **体积与启动优化**：0.10.0 已移除 Node 头文件、文档与 source map，解压缓冲 256 KB；继续评估运行时与 WebView 启动优化。
 - **工程**：0.10.0 已清理 lint 到 0 warnings 并加入 6 个仪器测试；后续可继续补 Robolectric、更多覆盖与旧 API 清理。
-- **PRoot 端到端防回归**：增加真实 PRoot 对 fakelink 的 `open`/`read` 自检及真实 DSH 会话列表回归；当前只有 JVM/仪器迁移测试与手工端到端验证，尚未自动覆盖 PRoot guest 读取链路。
-- **workspace 归属修复体验**：把 `docs/repair-workspace.mjs` 的逻辑做成设置页显式按钮或一次性、可回退的启动修复，避免用户自己开终端改 `workspace.json`；DSH 0.4.0-rc.2 没有跨 workspace 移动已有会话的 API。
+- ~~**PRoot 端到端防回归**~~（已完成，0.13.2）：`scripts/prroot-regression-emulator.sh` + `PRoot Regression` workflow 在模拟器上用 App 自带 PRoot 读取 fakelink 完整日志并核对字节，再用真实 DSH 侧栏验证会话列表；Release Emulator Smoke 也继续运行。**启动前 PRoot 读取自检**尚未实现，当前依赖 CI 回归与手工验证。
+- ~~**workspace 归属修复体验**~~（已完成，0.13.2）：设置页“修复未分组会话…”已内置规划、预览、备份、原子写、校验与自动重启（`WorkspaceRepair.kt` / `SettingsRepair.kt`）；命令行脚本保留备用。
 - **PRoot 构建可控化**：考虑缓存/镜像 proot `.deb` 或从源码构建，避免 Termux 下架固定版本导致干净缓存构建 404。
+- **存储清理**：0.13.2 只做只读统计，不提供日志 / 缓存 / `.l2s` 自动清理；孤立 `.l2s` 删除仍不做（判定依赖启发式，风险和收益不匹配）。
+- **项目工作区后续**：当前不写 Workspace 记录、不删除项目、不单独展示项目大小；若 DSH 提供稳定 Workspace API 再考虑一键注册 / 改标题。项目是 `workspace` 子目录，自动包含在现有备份、仅工作区恢复与导出中。
 
 ## 10. 关键决策记录
 
@@ -244,6 +253,7 @@ bash runtime/make-pack.sh
 - 2026-12-30（0.12.0）：按用户选择只做工作区文件导入/导出、备份预览/选择性恢复、运行时包签名、tap 文本/id 定位 + input_text 粘贴兜底、CI 运行时缓存、设置页拆分、发布前模拟器烟测、Android 分享入口；未做隐私截屏开关、Quick Settings 磁贴、更多 MCP 读工具等。签名运行时包公钥内置 App、私钥仅本地；选择性恢复以当前数据硬链接为底后叠加备份范围；设置页布局与生命周期保留在 SettingsActivity，业务 dialog/helper 用同包扩展函数拆分。GitHub-hosted Ubuntu runner 的 `/dev/kvm` 默认不属于 runner 用户；托管烟测必须先添加 udev 权限规则，不能据此判定“没有 KVM”而退化到 TCG。
 - 2026-12-30（0.12.1）：WebView 顶层 origin 精确到 `http://127.0.0.1:<enginePort>`；继续使用 `addJavascriptInterface`，它拿不到调用方 frame origin，因此用每个 WebView 会话的 256 位 token 作为跨 frame 防线（`webView.url` 只代表主页面，不能证明调用来源）。token 只在 native 注入的闭包或参数中传递，不放全局；外部 frame 仍可看到 bridge 对象但无法调用。后续若要由 WebView 强制按 origin 暴露接口，应迁移到 `WebViewCompat.addWebMessageListener` + `allowedOriginRules`。
 - 2027-01-02（0.13.0→0.13.1）：PRoot `--link2symlink` 存储必须同时满足“不随可替换 rootfs 丢失”和“位于 guest 可解析的同一 rootfs/bind 内”。0.13.0 曾把 l2s 集中到 `files/userdata/l2s` 并设置 `PROOT_L2S_DIR`，该目录在 rootfs 与所有 bind 之外；PRoot 的 `lstat` 会假装它是普通文件，但 `open` 返回 ENOENT，导致旧会话不可见。0.13.1 撤销集中存储、不再设置 `PROOT_L2S_DIR`，使用 PRoot 默认同目录布局（在 userdata bind 内），并在启动/切换前把旧集中存储中的可见 fakelink 实体化为普通文件。备份对旧外部链接继续展开为普通文件；同根 PRoot l2s 链随备份保留并在恢复后可解析。`SettingsActivity` 不导出、LauncherApps 静态快捷方式以发布者身份启动的安全边界保持不变。
+- 2027-01-02（0.13.2）：未分组会话修复必须“先预览、显式应用、写备份、原子替换、重新解析校验”，并拒绝预览后已变化的 `workspace.json`；只处理未归档、非空、未归属且 cwd 精确匹配默认 Workspace 主目录的会话，不自动迁移归档/空会话。会话日志用 `zstd-jni`（Android AAR 1.5.7-12，host JVM 测试用同版本 plain jar）流式读取，只读 header 与判断第二条非空行；DSH 的 `.jsonl.zstd` 约定首个 Zstandard 帧只包含 header 一行（把多行整体压成一帧会被判为损坏并隐藏会话）。本机 Windows Node 24.22.3 的 `zlib.zstdDecompressSync` 无法解压部分真实 DSH 日志帧（Unknown frame descriptor），而 zstd-jni 与手机端可读；App 因此不依赖 Node 的 zstd 行为。多项目不做新 bind、不放宽 `workspaceRoot`、不写 `workspace.json`：直接使用 `workspace/projects` 子目录，自动进入现有备份与导出；已加入或 registry 不可读时禁止物理改名。存储页只读，不提供清理，也不做 `.l2s` 孤儿删除。PRoot 防回归只在模拟器运行（脚本有 emulator / `adb root` 守卫），用真实 bundled PRoot 读取 fakelink 并用真实 DSH 侧栏会话列表验证；`PRoot Regression` workflow 覆盖 main push，`Emulator Smoke` 覆盖 release APK。fixture 由 Node 的 zstd 以两个帧（header 单独一帧）生成，并已在模拟器中由真实 DSH 接受。
 - 从 0.9.2 起 GitHub Release APK 使用 release（不可调试）构建，与 DSH Go 的发布形态一致；签名密钥不变、targetSdk 仍为 28；CI 继续构建 debug APK 作为开发/检查产物。
 - 用户数据独立于运行时，重建运行时不触碰用户数据；首次升级自动迁移。
 - 手机操控默认关闭、总开关不持久化、每次动作原生确认、敏感界面拦截、不可自我操控、审计日志。
@@ -262,4 +272,4 @@ bash runtime/make-pack.sh
 7. **构建依赖要能在干净环境复现**：Termux 下架旧 PRoot 包后，干净缓存的 runtime 构建 404；0.13.0 发布时依赖旧缓存是不合格的“可构建”状态。升级 upstream pin 要同步更新 deb SHA-256、重建/重签两个 ABI runtime 与 APK，并在 CI 缓存未命中和命中两种情况下验证。后续考虑把 PRoot 源包/镜像或源码构建纳入可控范围，避免再次被上游移除版本卡住。
 8. **真机安全边界**：所有 ADB 操作显式 `-s <serial>`，connected tests 绝不能让真机与模拟器同时在设备列表；安装、覆盖升级、卸载、清数据必须得到明确同意并先保留可验证备份。本次真机处理包括只读诊断、导出临时备份（手机明文副本已删除）和经用户同意的 workspace 归属修复，没有清数据、卸载或由我们安装新 App。0.10.0 事故和本次都说明：先保全、后操作。
 9. **根因表达要保守**：0.13.0 发布说明曾把“l2s 迁到 userdata”当成已修复根因；实际只验证了 `lstat`/宿主可写。用户反馈回归后，以真机备份、真实 PRoot 读取和 DSH 行为重新确认。发布说明应区分“已验证事实”与“推测/未覆盖路径”，对数据安全类版本尤其要留可回滚/备份。
-10. **后续改进**：在 App 启动前增加 PRoot 读取自检（对真实 fakelink 做 `open`/`read`，而不是只看 `lstat`），失败则不要启动 DSH 并保留旧存储/备份；给 workspace 归属修复加一个设置页显式按钮或一次性、可回退的启动修复；把 PRoot 包来源纳入可控构建。当前修复已由 70 个 JVM 单测、17 个仪器测试以及本次的模拟器/真机手工验证覆盖；真实 PRoot 读 fakelink 的端到端测试仍建议自动化。
+10. **后续改进**：在 App 启动前增加 PRoot 读取自检（对真实 fakelink 做 `open`/`read`，而不是只看 `lstat`），失败则不要启动 DSH 并保留旧存储/备份；给 workspace 归属修复加一个设置页显式按钮或一次性、可回退的启动修复；把 PRoot 包来源纳入可控构建。当前修复已由 70 个 JVM 单测、17 个仪器测试以及本次的模拟器/真机手工验证覆盖；真实 PRoot 读 fakelink 的端到端测试仍建议自动化。（0.13.2 已完成设置页修复按钮与真实 PRoot + 真实 DSH 侧栏的模拟器回归；启动前自检与 PRoot 包来源可控化仍未实现。）

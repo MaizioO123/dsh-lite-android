@@ -1,5 +1,24 @@
 # 更新日志
 
+## [0.13.2] - 2027-01-02
+
+### 新功能
+- **修复未分组会话（设置页按钮）**：新增 `WorkspaceRepair` 纯逻辑与 `SettingsRepair` 流程。停止引擎后预览要挂回的会话（按 header `cwd` 精确匹配 `workspaceIds` 顺序中的第一个 Workspace 默认环境主目录），并统计跳过原因：已归档、空会话、已属于 Workspace、cwd 未匹配、缺少/损坏会话日志。只处理未归档、非空、当前未归属的会话；只修改 `workspace.json` 的 `sessionIds` 与 `updatedAt`，不改会话日志、标题与归档状态。应用前校验 `workspace.json` SHA-256（预览后变化即拒绝），先写同目录 `workspace.json.bak-<时间戳>`，再临时文件 + fsync + 原子替换；替换后重新解析并核对每条归属，失败恢复原文件。完成后自动重启引擎。zstd 会话日志用 `zstd-jni` 流式读取 header 与第二条非空行，不解压整份日志。
+- **项目工作区（简化方案）**：新增 `Projects` 逻辑与 `ProjectsActivity`。项目是现有 `files/userdata/workspace/projects/<名称>`（guest `/root/workspace/projects/<名称>`）下的普通目录，**不新增 bind、不放宽 `workspaceRoot`、不写 Workspace 记录**，因此自动落在现有工作区沙箱授权、备份、仅工作区恢复与导出范围内。支持新建（名称校验，允许中文/空格）、复制 guest 路径、SAF 导入文件（复用不覆盖规则与互斥）、重命名尚未加入 DSH Workspace 的项目；已加入或 `workspace.json` 不可读时拒绝物理改名。DSH 官方 UI 可以直接把该嵌套路径添加为 Workspace，新建会话默认 cwd 即项目目录。
+- **存储占用（只读）**：新增 `StorageReport` 与 `StorageActivity`，后台统计运行时 `rootfs`、旧 / 临时残留（`rootfs.old`、`rootfs.tmp`）、日志、缓存 / 临时、WebView 数据、`userdata/dsh`、`workspace`（含 Inbox 与项目）、其中 `projects`、旧集中式 `userdata/l2s`（如存在）以及设备可用 / 总空间。不跟随符号链接、不访问 `/sdcard`、不提供清理按钮，不修改或删除任何文件；同目录 `.l2s` 条目计入所在目录，不做孤儿分析或删除。
+
+### 防回归与构建
+- 新增 `scripts/prroot-regression-emulator.sh` 与 `scripts/fixtures/prreg-session.v4.jsonl.zstd`：在模拟器上把合成 DSH 会话日志布置成同目录 PRoot fakelink 链（可见链接 → `.l2s` 中间链接 → `.l2s` 最终文件）并加入 `workspace.json`，用 App 自带 `libproot.so` 读取整份日志并逐字节比对，再重启 App 验证真实 DSH 侧栏会话列表增加。脚本带模拟器 / `adb root` 守卫，完成后恢复原 `workspace.json`、清理 fixture。
+- 新增 `PRoot Regression` workflow（push main + 手动触发）：恢复/构建运行时缓存，编译 x86_64 debug APK，在 API 30 AOSP x86_64 模拟器（KVM）运行同一回归脚本。`Emulator Smoke`（Release 触发）在原有 release APK 烟测后追加运行该回归脚本。
+- 新增依赖 `com.github.luben:zstd-jni:1.5.7-12`（Android AAR，BSD-2-Clause；host JVM 单测使用同版本 plain jar）。注意 DSH 的 `.jsonl.zstd` 约定第一帧只包含 header 一行；整体多行压缩会被 DSH 视为损坏并隐藏会话。
+
+### 测试与验证
+- JVM 单测 85 个：新增 `WorkspaceRepairTest`（6）、`ProjectsTest`（5）、`StorageReportTest`（4）；本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例跳过，Linux CI 运行全部。
+- 仪器测试 17 个：本地 Android 15 x86_64 模拟器 `connectedX64DebugAndroidTest` 全部通过，0 失败 0 跳过；Android Lint 0 errors / 0 warnings。
+- 模拟器真实 UI 端到端：修复按钮预览 2 个挂回 + 3 类跳过各 1 个 → 应用并重启 → 侧栏回到 workspace；项目页新建 / 导入 / 重命名，已注册保护，DSH 侧栏出现项目 Workspace 并以 `/root/workspace/projects/test-renamed` 为新会话 cwd；只读存储页计算与跳过计数。
+- PRoot 回归脚本在本地通过（WSL 调用 Windows adb 的路径适配包装）：PRoot 读取 fixture 字节一致，真实 DSH 侧栏 session action 标记 4→6。
+- CI：待本次推送后补充 Build APK / Pages / PRoot Regression / Release Emulator Smoke 运行号。
+
 ## [0.13.1] - 2027-01-02
 
 ### 数据恢复与 `.l2s` 回归修复

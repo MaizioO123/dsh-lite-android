@@ -10,7 +10,9 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.13.1**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.13.2**。
+>
+> **2027-01-02 更新（v0.13.2）**：设置页新增“修复未分组会话…”：先停止引擎并预览，把 0.13.1 恢复后可读但仍留在“未分组”的会话按 header 的 cwd 挂回匹配的 Workspace，写前留 `workspace.json.bak-<时间戳>`、原子替换并校验，完成后自动重启；不碰会话日志、标题和归档状态。新增“项目工作区…”（`files/userdata/workspace/projects/<名称>` 即 `/root/workspace/projects/<名称>`，不新增 bind，沿用现有工作区、沙箱、备份和导出；已加入 DSH Workspace 的项目只允许在官方 UI 改标题）与只读“存储占用”页。CI 新增 `PRoot Regression` workflow：真实 PRoot 读取同目录 fakelink 并核对字节，再重启真实 DSH 验证侧栏会话列表增加。
 >
 > **2027-01-02 回归修复（v0.13.1）**：0.13.0 把 PRoot 链接存储集中到 `files/userdata/l2s` 后，DSH 会话/附件 fakelink 位于 bind 挂载内而目标在 rootfs/bind 之外；PRoot 的 `lstat` 仍伪装成普通文件，但 `open` 返回 ENOENT，旧会话因此在侧栏消失。0.13.1 **不再设置 `PROOT_L2S_DIR`**，启动/运行时切换前把旧集中存储中的 fakelink 实体化为普通文件并删除旧目录；之后 PRoot 默认把 l2s 中间/最终文件放在原文件同目录（仍在 userdata bind 内），重建运行时不再影响用户会话。同时 PRoot 升级到 `5.1.107.107`，两个 ABI 的运行时包重新构建并签名。
 >
@@ -37,6 +39,9 @@
 - **运行时与用户数据分离**：运行时只读地放在 `files/runtime/rootfs`；DSH 用户数据在 `files/userdata/dsh`（绑定到 `/root/.dsh`，含配置、凭据、会话）与 `files/userdata/workspace`（绑定到 `/root/workspace`）。升级时会自动把旧版位于 rootfs 内的数据迁移出来；重建 / 升级运行时只替换运行时目录，不动用户数据。运行时切换采用“完整解压 → rename 原子切换”，失败或中断可回滚 / 恢复。**0.13.1 起不设置 `PROOT_L2S_DIR`：PRoot 默认把 l2s 中间/最终文件放在可见文件同目录，DSH 会话/附件与其 l2s 文件都在 userdata 的同一 bind 挂载内，不再依赖 rootfs，重建运行时不会破坏这些链接。启动和运行时切换前会把旧 `rootfs/root/.l2s` 与 0.13.0 的集中 `files/userdata/l2s` 中的 fakelink 实体化为普通文件并删除旧目录。** 0.10.1 的“切换前复制 `.l2s`”补偿逻辑已被取代。
 - **用户数据备份 / 恢复（0.12.0 预览与选择性恢复）**：设置页可导出推荐的口令加密 `.dshenc` 或明文 ZIP，并从任一格式恢复；加密使用 PBKDF2-HMAC-SHA256（20 万次）+ AES-256-GCM，口令不保存，错误口令/篡改/截断不改动当前数据。恢复前先显示创建时间、App 版本、文件/目录数、登录设置文件数、工作区文件数、会话文件数；可选择**全部恢复 / 仅恢复登录与设置 / 仅恢复工作区**，未选数据保持不变。仅登录与设置替换 `.credentials.yaml`、`.anonymous-user-id` 与 `profiles/`；仅工作区只替换 `workspace/`。旧版明文 ZIP 仍兼容；外部符号链接目标会展开，`.l2s` 跨运行时保留修复继续有效。加密备份忘记口令无法找回。
 - **工作区文件导入 / 导出（0.12.0）**：设置页“导入文件到工作区（SAF）”支持多文件，同名自动追加 `-1`、`-2` 不覆盖；“导出工作区文件（SAF）”写入所选目录下新建的 `dsh-lite-workspace-<时间戳>` 文件夹，跳过符号链接，不导出工作区之外的内容。
+- **未分组会话修复（0.13.2）**：设置页“修复未分组会话…”先停止引擎，扫描 `sessions/` 并只读解析会话头（zstd 日志用打包的 zstd-jni 流式读取，不解压整份日志），只考虑“未归档、非空、不属于任何 Workspace、且 header cwd 等于某个 Workspace 默认环境主目录”的会话，按 `workspaceIds` 顺序挂回第一个匹配项。预览会列出将挂回的会话与各跳过原因计数；应用前若 `workspace.json` 已变化会拒绝写入。写入只改会话归属与 `updatedAt`，保留同目录 `.bak-<时间戳>` 备份，原子替换并重新解析校验；失败会恢复原文件。
+- **项目工作区（0.13.2）**：设置页“项目工作区…”管理 `workspace/projects/<名称>`（guest `/root/workspace/projects/<名称>`）下的普通项目目录：可新建、复制 guest 路径、导入文件、重命名未加入 DSH Workspace 的项目；已加入或无法读取 `workspace.json` 时拒绝改目录名，请到官方 UI 改项目标题。项目沿用现有工作区 bind、沙箱授权、备份/仅工作区恢复与导出，不新增 bind，也不由 App 写 Workspace 记录。
+- **存储占用（0.13.2，只读）**：设置页“存储占用（只读）…”后台统计运行时 rootfs、旧/临时残留（`rootfs.old` / `rootfs.tmp`）、日志、缓存/临时、WebView 数据、DSH 配置与会话凭据、工作区（含 Inbox 与项目）、其中项目目录、旧集中式 `.l2s`（如存在）以及设备可用/总空间；不跟随符号链接、不访问 `/sdcard`、不提供清理按钮，不会修改或删除任何文件。
 - **Android 分享入口（0.12.0）**：DSH Lite 出现在系统分享菜单（`ACTION_SEND` / `ACTION_SEND_MULTIPLE`，文本与任意文件 type）。分享的文本/文件保存到 `workspace/Inbox`（文本为 `shared-<时间戳>.txt`），随后打开 App，无需先启动引擎。
 - **WebView 安全加固（0.12.1）**：顶层导航和引擎返回的界面 URL 只允许精确 origin `http://127.0.0.1:<EngineState.port>`，其他本地端口、`localhost` 别名和外部站点都不会加载进 WebView；外部链接仍交给系统浏览器。`DSHLiteDownload` / `DSHLiteUI` 每个 `@JavascriptInterface` 方法要求每个 WebView 会话随机生成的 256 位 token，缺失或错误直接忽略；token 只通过 native 注入的闭包参数传递，不挂到 `window`、DOM、URL 或 Cookie。
 - **运行时更新包（0.12.0 签名）**：包为 `manifest.json` + `manifest.sig` + `rootfs-<abi>.tar.xz`。App 内置 ECDSA P-256 公钥，导入前先验证 manifest.sig（签名为 manifest.json 原始字节的 SHA256withECDSA），再校验 ABI、rootfs SHA-256 与大小。**未签名或签名不匹配的包会被拒绝**；请使用 0.12.0 或更高 Release 附带的签名运行时包。0.13.1 起 l2s 与用户文件同目录（userdata 内），重建/导入运行时无需复制旧 `.l2s`；旧 0.13.0 集中存储会在切换前被实体化。只替换 rootfs（Node / DSH / Ubuntu），PRoot 原生库仍随 APK。
@@ -102,16 +107,24 @@
 - **无障碍诊断始终可用（0.9.3）**：设置页新增固定按钮“无障碍诊断（始终可用）”，即使“屏幕读取（无障碍）”当前未开启也能打开诊断并复制；诊断新增 `AccessibilityManager` 已启用服务 ID，并为受限设置状态增加多种读取方式的回退与失败原因。无障碍日志的 connected / interrupted / unbound / destroyed 事件增加进程 pid、系统 `accessibility_enabled`、原始 `enabled_accessibility_services` 与 `AccessibilityManager` 服务 ID，便于区分“系统移除设置”“同时段 unbound/重绑”和“进程被杀后新进程无法绑定”。
 - **发布构建**：从 0.9.2 起 GitHub Release 的 APK 是 release 构建（`android:debuggable=false`），与 DSH Go 一致；此前 0.8.x–0.9.1 发布的是 debug 构建。CI 仍构建 debug APK 作为开发产物。
 - **0.13.1 验证（2027-01-02）**：JVM 70 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例按宿主能力跳过；Linux CI 运行）、仪器测试 17 个（模拟器，0 失败 0 跳过）、Android Lint `No issues found`。模拟器真实 0.13.0 → 0.13.1 覆盖升级（`adb install -r`，未卸载）：0.13.0 侧栏只见普通文件会话，集中 l2s fakelink 会话缺失；升级后 `extract.log` 记录 `l2s materialized for PRoot: links=4 storesRemoved=2 skipped=0 remaining=0`，会话文件变成普通文件，运行中的 PRoot 环境没有 `PROOT_L2S_DIR`，侧栏“未分组”恢复两个旧会话。另验证：同目录 fakelink 重启后仍列出；删除 `.complete` 强制重解压运行时后同目录 l2s 链与会话仍在；release x64 全新安装并启动到 DshService 前台 + 3080 监听 38.2 秒（手动轮询，不含 `emulator-smoke.sh` 的 20 秒预等待）。PRoot 5.1.107.107 的两个 ABI 运行时由原 ECDSA 密钥重签，`openssl` 对两包验证 `Verified OK`，公钥 SPKI 指纹不变。构建产物 `versionCode 26 / versionName 0.13.1`，APK 证书 SHA-256 与 0.13.0 相同。CI：Build APK run `53248578236` 成功（version-check / unit-test / lint / build；runtime 缓存未命中，两个 ABI 运行时从零重建成功）；Pages run `53248577022` 成功。Release v0.13.1 已发布（5 资产）；Release 自动触发的 Emulator Smoke run `53250027796` 在 2 分 35 秒通过。
+- **0.13.2 功能限制**：会话修复只处理未归档、非空、当前不属于任何 Workspace 且 cwd 精确匹配某个 Workspace 默认环境主目录的会话；其他会话只计数跳过，不改归档 / 标题 / 空会话状态。项目工作区与默认工作区共用同一个 PRoot bind，所以项目也在现有备份、仅工作区恢复和导出范围内；App 不创建或删除 DSH Workspace 记录，已注册项目的标题只能在官方 UI 改。存储页完全只读，不提供清理按钮；同目录 `.l2s` 计入所在目录，不做孤儿分析或删除，旧集中式 `userdata/l2s` 只在存在时报告。
 - **0.13.0 验证**：JVM 69 个、仪器 16 个全部通过，Android Lint 0 issues。模拟器端到端迁移：先在旧 `rootfs/root/.l2s` 放入字节并建立 userdata / workspace / rootfs 符号链接，再启动 App；`dsh.log` 记录 `l2s migrated to userdata: files=1 links=3 legacyRemoved=true`，旧目录删除、链接改写到 `files/userdata/l2s` 且字节可读，运行中的 Proot 环境变量为 `PROOT_L2S_DIR=.../files/userdata/l2s`。删除 `.complete` 强制重建运行时后，持久 l2s 字节与 userdata 链接仍有效；`SettingsActivity` 改为 `exported=false` 后，Launcher 长按“运行状态”静态快捷方式仍能打开设置页（debug 与 release 均实测）。备份/恢复测试验证 userdata/l2s 链接展开为普通文件，删除目标后仍可恢复。release x64 卸载后全新安装，`scripts/emulator-smoke.sh` 73.0 秒通过；release WebView 正常加载 DSH Preview Notice；全新安装后 Proot 环境也确认使用持久 l2s。构建产物 `versionCode 25 / versionName 0.13.0`。CI：Build APK run `53242506958`、Pages run `53242505527`、Release 自动触发的 Emulator Smoke run `53243088092`（smoke job 2 分 34 秒）均成功。
 - **0.12.1 验证**：JVM 67 个、仪器 13 个全部通过，Android Lint 0 issues。调试构建在 Android 15 x86_64 模拟器真实 WebView 中验证：monitor 传入的 bridge token 为 64 位十六进制且未暴露为 window 全局；无 token 的 `appendBlobChunk` 返回 `false`；有效 token 的主题切换可改变系统状态栏。release x64 卸载后全新安装，经 `scripts/emulator-smoke.sh` 91.4 秒通过（DshService 前台、3080 端口监听），DSH 官方 UI 正常加载。构建产物 `versionCode 24 / versionName 0.12.1`。CI：Build APK run `52772118467`、Pages run `52772115511`、Release 自动触发的 Emulator Smoke run `52773277133`（2 分 37 秒）均通过。
 - **WebView bridge 残余风险（0.12.1）**：继续使用 `addJavascriptInterface`，因此对象仍对所有 frame 可见；token 使外部 / 跨源 frame 无法调用，但没有迁移到 `WebViewCompat.addWebMessageListener`。同源 XSS 或本地 DSH UI 被攻陷不在 token 防护范围内。第三方 Cookie 与 mixed content 设置未改。
 - **0.12.0 验证**：JVM 63 个、仪器测试 13 个全部通过，Android Lint 0 issues。模拟器真实 UI 验证工作区导入落盘、导出到 SAF 新建目录（含 Inbox 子目录）、系统分享文本进入 Inbox、加密备份解密后的预览与恢复范围单选、仅登录与设置恢复后工作区保持不变；另验证分享文件、未签名运行时包拒绝与选择性恢复自动化测试。0.11.0 的加密备份 / 日志轮转、0.10.1 的 `.l2s` 修复继续保留。构建产物 `versionCode 23 / versionName 0.12.0`。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
-- 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；0.13.1 release APK 为 172.45 MB（arm64）/ 181.67 MB（x86_64），相比 0.9.4 减小约 14 MB。
+- 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；0.13.2 release APK 为 173.55 MB（arm64）/ 182.78 MB（x86_64），相比 0.9.4 减小约 13 MB。
 
 ## 旧会话在“未分组”时移回 workspace
 
-DSH 0.4.0-rc.2 的官方 UI 不支持把已有会话移到另一个 workspace（拖动仅在同一组内排序），也没有对应 API。0.13.0 读取失败时被 DSH 从 workspace 归属中过滤掉的会话，恢复后会位于“未分组”。下面的脚本只补回 `workspace.json` 归属，不改会话日志、标题或归档状态：
+DSH 0.4.0-rc.2 的官方 UI 不支持把已有会话移到另一个 workspace（拖动仅在同一组内排序），也没有对应 API。0.13.0 读取失败时被 DSH 从 workspace 归属中过滤掉的会话，在 0.13.1 恢复可读性后会位于“未分组”。0.13.2 起直接用设置页按钮：
+
+1. 打开 DSH Lite 设置页（通知栏“DSH Lite 运行中”通知 → “设置”，或长按应用图标 → “运行状态”）。
+2. 点“修复未分组会话…” → “继续”。引擎会先停止并显示预览：将挂回哪些会话、各自属于哪个 Workspace，以及跳过原因计数（已归档 / 空会话 / 已属于 Workspace / cwd 未匹配 / 缺少或损坏的会话日志）。
+3. 确认无误后点“应用并重启”（原本未运行则显示“应用”）。它只改 `workspace.json` 中的会话归属与 `updatedAt`，不碰会话日志、标题和归档状态；写前在同目录生成 `workspace.json.bak-<时间戳>`，原子替换并重新解析校验，失败自动恢复原文件。完成后自动重启引擎。
+4. 应用后回到侧栏，会话会出现在匹配的 workspace 组内。如果预览后 `workspace.json` 又发生变化，应用会被拒绝并要求重新预览。
+
+仍然保留命令行脚本作为备用（[docs/repair-workspace.mjs](docs/repair-workspace.mjs)），逻辑相同，适合排查或自动化：
 
 1. 在 DSH 打开一个旧会话 → 右上角“打开右侧边栏” → “New terminal” → 选择 `bash`。
 2. 在终端下载并预览：
@@ -131,10 +144,24 @@ DSH 0.4.0-rc.2 的官方 UI 不支持把已有会话移到另一个 workspace（
    回到 DSH Lite 设置页点击“重启”（或停止后启动），期间不要做新建会话 / 归档 / 置顶等 workspace 操作。重启后会话会出现在匹配的 workspace 组内。
 4. 脚本会在 `storages/workspace.json` 同目录写一个 `workspace.json.bak-<时间戳>`；如需回退可用它。脚本源码：[docs/repair-workspace.mjs](docs/repair-workspace.mjs)。
 
+## 项目工作区
+
+0.13.2 起设置页有“项目工作区…”。项目就是 `/root/workspace/projects/<名称>` 下的普通目录（宿主 `files/userdata/workspace/projects/<名称>`），不新增 bind，仍使用现有工作区根、沙箱授权、备份和导出。
+
+- 新建项目：输入名称（允许中文和空格；不能为空、`.`、`..`，不能包含 `/`、`\` 或控制字符，不能以 `.l2s.` 开头）。创建后可复制 guest 路径。
+- 添加为 DSH Workspace：到 DSH 官方 UI 侧栏 → 添加项目 / Workspace → 选择页面显示的路径，例如 `/root/workspace/projects/我的项目`。Workspace 记录由官方 UI 创建和维护，App 不写 `workspace.json`。
+- 导入文件：项目行 → “导入文件”，支持多选；同名不覆盖，按现有规则追加 `-1`、`-2`；导入期间设置页的数据操作会互斥。
+- 重命名：仅尚未加入 DSH Workspace 的项目可以改目录名。已加入的项目请在官方 UI 改标题；无法读取 `workspace.json` 时会拒绝改目录名，以免 Workspace 找不到目录。
+- 项目包含在工作区的备份、仅工作区恢复和导出的数字里；本页不提供删除，也不改会话。
+
+## 存储占用（只读）
+
+设置页“存储占用（只读）…”在后台计算并显示：运行时 rootfs、旧/临时残留（`rootfs.old` / `rootfs.tmp`）、日志、缓存/临时、WebView 数据、DSH 配置/会话/凭据、工作区（含 Inbox 与项目）、其中项目目录、旧集中式 `.l2s`（如仍存在）以及设备可用/总空间。页面不提供清理按钮，不会修改或删除任何文件；不跟随符号链接、不访问 `/sdcard`。同目录 `.l2s` 条目计入所在目录，不在这里分析或清理孤儿条目。
+
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.13.1-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.13.2-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。

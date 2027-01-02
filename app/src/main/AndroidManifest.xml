@@ -63,6 +63,18 @@
             android:launchMode="singleTop" />
 
         <activity
+            android:name=".ProjectsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:label="@string/projects_title" />
+
+        <activity
+            android:name=".StorageActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:label="@string/storage_title" />
+
+        <activity
             android:name=".ShareImportActivity"
             android:excludeFromRecents="true"
             android:exported="true"
