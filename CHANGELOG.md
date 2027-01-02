@@ -16,6 +16,8 @@
 - 仪器测试 16 个：新增 `L2sStoreInstrumentedTest`（2 个：链接重写与链式存储、不可读 bind 占位目录）和 `DataBackupInstrumentedTest.persistentL2sUnderUserdataIsExportedAsPortableFileContent`；`RuntimePackInstrumentedTest` 改为验证导入运行时前迁移旧 l2s 并重写用户链接。
 - 模拟器端到端：旧布局注入后启动，日志 `l2s migrated to userdata: files=1 links=3 legacyRemoved=true`；旧目录删除、userdata/workspace/rootfs 链接改写到持久目录、字节可读；运行中的 Proot 环境 `PROOT_L2S_DIR` 为 `files/userdata/l2s`；删除 `.complete` 强制重建运行时后持久 l2s 与会话链接仍有效。SettingsActivity `exported=false` 后快捷方式实测成功。
 - release x64 卸载后全新安装：`scripts/emulator-smoke.sh` 73.0 秒通过，DSH 官方 UI 正常加载；fresh Proot 环境确认 `PROOT_L2S_DIR=files/userdata/l2s`，持久目录中有 DSH native 模块链、rootfs `.l2s` 为空。release 下 Launcher “运行状态”静态快捷方式仍打开设置页。
+- CI：Build APK run `53242506958`（runtime 缓存命中，`Build bundled runtimes` skipped）、Pages run `53242505527`、Release 自动触发的 Emulator Smoke run `53243088092`（smoke job 2 分 34 秒）均成功。
+- 构建注意：Termux 上游已把固定的 proot 5.1.107.106 替换为 5.1.107.107；干净缓存构建会 404，当前 CI 依赖既有 runtime-out 缓存。升级 PRoot 并重建/重签运行时包属于后续单独事项；`runtime/README.md` 的 `.l2s` 段落暂保持旧说明，以主 README / DEVELOPMENT 为准。
 
 ## [0.12.1] - 2026-12-30
 
