@@ -17,6 +17,7 @@
 - JVM 单测 70 个：`L2sStoreTest` 5 个（缺失/空存储、userdata 与旧 rootfs 存储实体化、普通符号链接保留、不可实体化时保留旧存储；本机 Windows 上 3 个需符号链接的用例按宿主能力跳过，Linux CI 运行）。仪器测试 17 个：`L2sStoreInstrumentedTest` 2 个、`DataBackupInstrumentedTest` 新增同根 PRoot l2s 链备份往返 1 个、`RuntimePackInstrumentedTest` 改为验证导入运行时前实体化。Android Lint 0 issues。
 - 模拟器用真实备份数据复现并验证 0.13.0 → 0.13.1 升级：0.13.0 中一个会话是集中 l2s fakelink、另一个是普通文件，侧栏只显示普通文件会话；升级后迁移日志记录实体化，侧栏“未分组”恢复两个旧会话。
 - 直接用 App 自带 PRoot 验证：集中 `files/userdata/l2s` 的链接 `lstat` 显示 818743 字节普通文件但 `head` 返回 `No such file or directory`；取消 `PROOT_L2S_DIR` 后 PRoot 默认布局在 userdata bind 与 rootfs 中创建/读取同目录硬链接均成功。
+- CI：Build APK run `53248578236` 成功（version-check / unit-test / lint / build；runtime 缓存未命中，`Build bundled runtimes` 实际执行并成功）；Pages run `53248577022` 成功。
 
 ## [0.13.0] - 2027-01-02
 
