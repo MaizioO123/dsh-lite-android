@@ -117,11 +117,11 @@ DSH 0.4.0-rc.2 的官方 UI 不支持把已有会话移到另一个 workspace（
 2. 在终端下载并预览：
 
    ```bash
-   node -e "fetch('https://maizioo123.github.io/dsh-lite-android/repair-workspace.mjs').then(r=>{if(!r.ok)throw Error(r.status);return r.text()}).then(t=>require('fs').writeFileSync('/tmp/repair-workspace.mjs',t))"
+   node -e 'fetch("https://maizioo123.github.io/dsh-lite-android/repair-workspace.mjs").then(r=>{if(!r.ok)throw Error(r.status);return r.text()}).then(t=>require("fs").writeFileSync("/tmp/repair-workspace.mjs",t))'
    node /tmp/repair-workspace.mjs
    ```
 
-   脚本会列出将挂回的未归档、非空会话；归档会话、空会话、已属于其他 workspace 的会话会被跳过。
+   第一行用单引号包裹整个 Node 脚本，避免交互式 bash 把 `!` 当成历史展开（`!r.ok: event not found`）。脚本会列出将挂回的未归档、非空会话；归档会话、空会话、已属于其他 workspace 的会话会被跳过。
 3. 确认列表无误后应用并立即重启引擎：
 
    ```bash
