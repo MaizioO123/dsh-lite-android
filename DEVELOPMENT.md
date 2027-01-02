@@ -226,6 +226,9 @@ bash runtime/make-pack.sh
 - **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
 - **体积与启动优化**：0.10.0 已移除 Node 头文件、文档与 source map，解压缓冲 256 KB；继续评估运行时与 WebView 启动优化。
 - **工程**：0.10.0 已清理 lint 到 0 warnings 并加入 6 个仪器测试；后续可继续补 Robolectric、更多覆盖与旧 API 清理。
+- **PRoot 端到端防回归**：增加真实 PRoot 对 fakelink 的 `open`/`read` 自检及真实 DSH 会话列表回归；当前只有 JVM/仪器迁移测试与手工端到端验证，尚未自动覆盖 PRoot guest 读取链路。
+- **workspace 归属修复体验**：把 `docs/repair-workspace.mjs` 的逻辑做成设置页显式按钮或一次性、可回退的启动修复，避免用户自己开终端改 `workspace.json`；DSH 0.4.0-rc.2 没有跨 workspace 移动已有会话的 API。
+- **PRoot 构建可控化**：考虑缓存/镜像 proot `.deb` 或从源码构建，避免 Termux 下架固定版本导致干净缓存构建 404。
 
 ## 10. 关键决策记录
 
@@ -236,14 +239,27 @@ bash runtime/make-pack.sh
 - 无障碍自动恢复采用显式、默认关闭的持久开关（不改“手机操控总开关不持久化”的设计），需一次性授予 `WRITE_SECURE_SETTINGS`；开启后会自动覆盖用户在系统设置里对无障碍的关闭操作，必须在 App 内关闭；强制停止后靠重新打开 App 恢复（与 DSH Go 相同）。
 - 2026-12-30：Android 17 / vivo 无障碍手动授权会被系统清空，正式采用现有“自动恢复无障碍” + `WRITE_SECURE_SETTINGS`（仅引擎运行时有效）作为规避方案；用户明确不需要独立常驻保活，不为此新增版本或 APK。
 - 2026-12-30（0.10.0）：运行时更新包只替换 rootfs，native 库仍随 APK；导入的运行时在用户点击“重建运行时”前保持有效。用户数据备份格式 1 只接受 dsh/ 与 workspace/，符号链接必须在恢复目录内。手机操控默认四类动作都要确认；内置敏感应用不可被白名单放行。
-- 2026-12-30（0.10.1）：rootfs 切换的不变量包含保留 `root/.l2s`（PRoot link2symlink 存储）；运行时重建与 pack 导入均复制到新 rootfs 同一路径后才能删除旧 rootfs。用户数据备份对有效外部 symlink 目标展开为实际内容，对失效外部 symlink 跳过并报告；不再生成恢复器拒绝的绝对链接。测试任务必须限定 x86_64 模拟器串口，禁止影响真机。
+- 2026-12-30（0.10.1）：rootfs 切换的不变量包含保留 `root/.l2s`（PRoot link2symlink 存储）；运行时重建与 pack 导入均复制到新 rootfs 同一路径后才能删除旧 rootfs。用户数据备份对有效外部 symlink 目标展开为实际内容，对失效外部 symlink 跳过并报告；不再生成恢复器拒绝的绝对链接。测试任务必须限定 x86_64 模拟器串口，禁止影响真机。（该 rootfs `.l2s` 不变量已被 0.13.0→0.13.1 的同目录方案取代；0.13.1 不再使用 `root/.l2s`，见下。）
 - 2026-12-30（0.11.0）：用户明确只要加密备份、统一日志轮转、Robolectric 三项，不做升级前快照 / 断点续传 / 关键词放行 / WebView DOM / WakeLock 空闲释放。备份加密采用标准 JCE 原语（PBKDF2-HMAC-SHA256 + AES-256-GCM），口令不保存、盐/nonce 每次随机、文件头 AAD 认证；保留明文 ZIP 仅作为明确选项和旧备份兼容。日志统一经 `LogFiles` 有界轮转。Robolectric 测试的 `user.home` 必须指向可写构建目录，避免主目录锁文件权限问题。
 - 2026-12-30（0.12.0）：按用户选择只做工作区文件导入/导出、备份预览/选择性恢复、运行时包签名、tap 文本/id 定位 + input_text 粘贴兜底、CI 运行时缓存、设置页拆分、发布前模拟器烟测、Android 分享入口；未做隐私截屏开关、Quick Settings 磁贴、更多 MCP 读工具等。签名运行时包公钥内置 App、私钥仅本地；选择性恢复以当前数据硬链接为底后叠加备份范围；设置页布局与生命周期保留在 SettingsActivity，业务 dialog/helper 用同包扩展函数拆分。GitHub-hosted Ubuntu runner 的 `/dev/kvm` 默认不属于 runner 用户；托管烟测必须先添加 udev 权限规则，不能据此判定“没有 KVM”而退化到 TCG。
 - 2026-12-30（0.12.1）：WebView 顶层 origin 精确到 `http://127.0.0.1:<enginePort>`；继续使用 `addJavascriptInterface`，它拿不到调用方 frame origin，因此用每个 WebView 会话的 256 位 token 作为跨 frame 防线（`webView.url` 只代表主页面，不能证明调用来源）。token 只在 native 注入的闭包或参数中传递，不放全局；外部 frame 仍可看到 bridge 对象但无法调用。后续若要由 WebView 强制按 origin 暴露接口，应迁移到 `WebViewCompat.addWebMessageListener` + `allowedOriginRules`。
-- 2027-01-02（0.13.0）：PRoot `--link2symlink` 存储是用户数据的一部分，必须放在 `files/userdata/l2s`，不得随 rootfs 替换；旧 rootfs `.l2s` 只作为一次性迁移来源。迁移必须先复制、重写 userdata 与当前 rootfs 链接并验证，再删除旧目录；userdata 扫描失败要中止，rootfs 的 bind 占位目录不可读可忽略。备份要把 l2s 目标展开为普通文件（即使 l2s 位于 userdata 内），不能把链接当成可独立恢复的数据。安装来源/快捷方式的安全边界：SettingsActivity 不导出；LauncherApps 静态快捷方式以发布者身份启动，目标无需导出。
+- 2027-01-02（0.13.0→0.13.1）：PRoot `--link2symlink` 存储必须同时满足“不随可替换 rootfs 丢失”和“位于 guest 可解析的同一 rootfs/bind 内”。0.13.0 曾把 l2s 集中到 `files/userdata/l2s` 并设置 `PROOT_L2S_DIR`，该目录在 rootfs 与所有 bind 之外；PRoot 的 `lstat` 会假装它是普通文件，但 `open` 返回 ENOENT，导致旧会话不可见。0.13.1 撤销集中存储、不再设置 `PROOT_L2S_DIR`，使用 PRoot 默认同目录布局（在 userdata bind 内），并在启动/切换前把旧集中存储中的可见 fakelink 实体化为普通文件。备份对旧外部链接继续展开为普通文件；同根 PRoot l2s 链随备份保留并在恢复后可解析。`SettingsActivity` 不导出、LauncherApps 静态快捷方式以发布者身份启动的安全边界保持不变。
 - 从 0.9.2 起 GitHub Release APK 使用 release（不可调试）构建，与 DSH Go 的发布形态一致；签名密钥不变、targetSdk 仍为 28；CI 继续构建 debug APK 作为开发/检查产物。
 - 用户数据独立于运行时，重建运行时不触碰用户数据；首次升级自动迁移。
 - 手机操控默认关闭、总开关不持久化、每次动作原生确认、敏感界面拦截、不可自我操控、审计日志。
 - 悬停确认窗采用 `TYPE_APPLICATION_OVERLAY`（后台启动 Activity 受限）。
 - 为保证确认时间，MCP 工具超时提高到 90 秒。
 - 所有下载走系统“另存为”选择位置，不申请存储权限；HTTP 走前台服务，Blob 分块 + 临时文件 + 服务保存。
+
+## 11. 0.13.0 → 0.13.1 事故复盘与教训
+
+1. **先确认字节是否存在，再判断“会话没了”**：0.13.0 后旧会话从侧栏消失，真机备份中 5 个会话日志与投影缓存都在，21 个 l2s 链接全部展开、无断链。问题不是数据被删，而是 PRoot 读不到 fakelink。处理数据消失类反馈时，先做备份和只读取证，再猜测原因；不要先重建、重装或让用户恢复旧备份。
+2. **PRoot fakelink 的可达性由 guest 路径决定**：0.13.0 把 l2s 放到 rootfs/bind 之外的 `files/userdata/l2s` 并设置 `PROOT_L2S_DIR`；PRoot 的 `lstat` 会把 fakelink 伪装成普通文件，但 `open` 无法翻译宿主绝对目标，返回 ENOENT。0.13.1 撤销集中存储、不再设置 `PROOT_L2S_DIR`，让 PRoot 默认把中间/最终文件放在原文件同目录（在 userdata bind 内），启动/切换前把旧集中存储的可见链接实体化为普通文件。要点：既要在可替换 rootfs 之外，又必须在 guest 能解析的同一 rootfs/bind 内；同目录布局同时满足两者。
+3. **验证必须在真实读取链路而不是元数据层**：旧测试只断言链接被重写、宿主 Java 能读字节；PRoot 下 `lstat`/文件类型看起来也正常。必须用真实 PRoot 对 fakelink 做 `open`/`read`（本次用 `head` 观察 zstd 魔数），并用真实 DSH 数据验证会话列表；模拟器用真实备份数据复现了“普通文件可见、集中 l2s fakelink 消失”。
+4. **会话可读性与 workspace 归属是两层数据**：0.13.0 读取失败期间，DSH 的 workspace 写入会过滤未能索引的 `sessionIds`；恢复可读性不会自动恢复归属。DSH 0.4.0-rc.2 没有跨 workspace 移动已有会话的 UI/RPC，需显式修改 `workspace.json`（`docs/repair-workspace.mjs`/手工）并重启引擎；归档会话保持归档、空会话不自动挂回。以后若再出现 session header 读取失败，要预期 workspace 归属可能被 DSH 过滤，并在恢复可读性后单独核对。
+5. **命令片段要按真实 shell 验证**：README 的下载命令曾用双引号包裹包含 `!r.ok` 的 Node 代码，交互式 bash 会在命令执行前做历史展开并报 `event not found`。改用单引号包裹后解决。给用户的命令要避免 `!`（或显式 `set +H`），并尽量在手机/目标终端中实测。
+6. **ADB 注入不是手机终端输入的可替代方案**：`adb shell input text` 在中文输入法/WebView 终端中会被改写或重复；逐字符 `input keyevent` 才较可靠，但仍慢且易受 IME 影响。真机操作优先通过 App 已有功能（例如把脚本导入工作区）或让用户粘贴短命令；自动化脚本不要假设长文本可无损注入。
+7. **构建依赖要能在干净环境复现**：Termux 下架旧 PRoot 包后，干净缓存的 runtime 构建 404；0.13.0 发布时依赖旧缓存是不合格的“可构建”状态。升级 upstream pin 要同步更新 deb SHA-256、重建/重签两个 ABI runtime 与 APK，并在 CI 缓存未命中和命中两种情况下验证。后续考虑把 PRoot 源包/镜像或源码构建纳入可控范围，避免再次被上游移除版本卡住。
+8. **真机安全边界**：所有 ADB 操作显式 `-s <serial>`，connected tests 绝不能让真机与模拟器同时在设备列表；安装、覆盖升级、卸载、清数据必须得到明确同意并先保留可验证备份。本次真机处理包括只读诊断、导出临时备份（手机明文副本已删除）和经用户同意的 workspace 归属修复，没有清数据、卸载或由我们安装新 App。0.10.0 事故和本次都说明：先保全、后操作。
+9. **根因表达要保守**：0.13.0 发布说明曾把“l2s 迁到 userdata”当成已修复根因；实际只验证了 `lstat`/宿主可写。用户反馈回归后，以真机备份、真实 PRoot 读取和 DSH 行为重新确认。发布说明应区分“已验证事实”与“推测/未覆盖路径”，对数据安全类版本尤其要留可回滚/备份。
+10. **后续改进**：在 App 启动前增加 PRoot 读取自检（对真实 fakelink 做 `open`/`read`，而不是只看 `lstat`），失败则不要启动 DSH 并保留旧存储/备份；给 workspace 归属修复加一个设置页显式按钮或一次性、可回退的启动修复；把 PRoot 包来源纳入可控构建。当前修复已由 70 个 JVM 单测、17 个仪器测试以及本次的模拟器/真机手工验证覆盖；真实 PRoot 读 fakelink 的端到端测试仍建议自动化。

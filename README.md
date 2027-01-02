@@ -121,7 +121,7 @@ DSH 0.4.0-rc.2 的官方 UI 不支持把已有会话移到另一个 workspace（
    node /tmp/repair-workspace.mjs
    ```
 
-   第一行用单引号包裹整个 Node 脚本，避免交互式 bash 把 `!` 当成历史展开（`!r.ok: event not found`）。脚本会列出将挂回的未归档、非空会话；归档会话、空会话、已属于其他 workspace 的会话会被跳过。
+   第一行用单引号包裹整个 Node 脚本，避免交互式 bash 把 `!` 当成历史展开（`!r.ok: event not found`）。脚本会列出将挂回的未归档、非空会话；归档会话、空会话、已属于其他 workspace 的会话会被跳过。若手机终端里不方便输入长命令，也可以把脚本下载到手机的 `Download`，在 DSH Lite 设置页用“导入文件到工作区（SAF）”导入，再在终端运行 `node r.mjs`（预览）和 `node r.mjs --apply`。
 3. 确认列表无误后应用并立即重启引擎：
 
    ```bash
