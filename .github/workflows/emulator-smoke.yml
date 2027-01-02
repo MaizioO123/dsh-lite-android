@@ -63,5 +63,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: emulator-smoke-diagnostics
-          path: smoke-diagnostics.txt
+          path: |
+            smoke-diagnostics.txt
+            prroot-diagnostics.txt
+            prroot-failure.png
           if-no-files-found: ignore

@@ -147,7 +147,7 @@ wait_ready() {
 }
 
 dump_ui() {
-  "$ADB" shell "uiautomator dump /data/local/tmp/prreg-e2e/ui.xml" >/dev/null 2>&1 || return 1
+  "$ADB" shell "uiautomator dump /data/local/tmp/prreg-e2e/ui.xml" > "$TMP/dump.out" 2>&1 || return 1
   "$ADB" exec-out cat /data/local/tmp/prreg-e2e/ui.xml > "$TMP/ui.xml" 2>/dev/null || return 1
   [ -s "$TMP/ui.xml" ]
 }
@@ -184,9 +184,17 @@ tap_label() {
 }
 
 wait_main_ui() {
-  for _ in $(seq 1 80); do
+  local attempt
+  local dump_failures=0
+  for attempt in $(seq 1 80); do
     sleep 3
-    dump_ui || continue
+    if ! dump_ui; then
+      dump_failures=$((dump_failures + 1))
+      if [ $((attempt % 10)) -eq 0 ]; then
+        log "UI dump failed ${dump_failures} time(s) by attempt ${attempt}"
+      fi
+      continue
+    fi
     # A fresh install shows the Preview Notice first and then the Get started
     # sign-in prompt. Both block the sidebar until dismissed.
     if grep -q 'Preview Notice' "$TMP/ui.xml" && grep -q 'text="Continue"' "$TMP/ui.xml"; then
@@ -202,8 +210,35 @@ wait_main_ui() {
     if grep -qE 'Open sidebar|Collapse sidebar' "$TMP/ui.xml"; then
       return 0
     fi
+    if [ $((attempt % 10)) -eq 0 ]; then
+      log "still waiting for DSH UI at attempt ${attempt}: $(grep -o 'text="[^"]*"' "$TMP/ui.xml" | head -n 4 | tr '\n' ' ')"
+    fi
   done
+  log "UI wait exhausted; dump failures: ${dump_failures}; last uiautomator output: $(cat "$TMP/dump.out" 2>/dev/null | tail -n 2 | tr '\n' ' ')"
   return 1
+}
+
+diagnose_ui_failure() {
+  {
+    echo "=== adb devices"
+    "$ADB" devices -l 2>&1 || true
+    echo "=== current focus"
+    "$ADB" shell "dumpsys window | grep -m1 mCurrentFocus" 2>&1 || true
+    echo "=== last uiautomator output"
+    cat "$TMP/dump.out" 2>/dev/null || true
+    echo
+    echo "=== fresh uiautomator attempt"
+    "$ADB" shell "uiautomator dump /sdcard/prreg-diagnose.xml" 2>&1 | tail -n 4 || true
+    echo "=== ui xml excerpt"
+    "$ADB" exec-out cat /sdcard/prreg-diagnose.xml 2>/dev/null | head -c 4000 || true
+    echo
+    echo "=== dsh.log tail"
+    "$ADB" shell "tail -n 30 /data/user/0/$PKG/files/logs/dsh.log 2>/dev/null" 2>&1 || true
+    echo "=== logcat tail"
+    "$ADB" logcat -d -t 200 2>/dev/null | tail -n 80 || true
+  } > prroot-diagnostics.txt 2>&1
+  "$ADB" exec-out screencap -p > prroot-failure.png 2>/dev/null || true
+  log "wrote prroot-diagnostics.txt / prroot-failure.png"
 }
 
 open_sidebar() {
@@ -256,6 +291,7 @@ if ! wait_ready "$base_ready"; then
   fail "engine did not become ready for the baseline run"
 fi
 if ! wait_main_ui; then
+  diagnose_ui_failure
   fail "DSH main UI did not become ready for the baseline run"
 fi
 if ! open_sidebar; then
@@ -373,6 +409,7 @@ if ! wait_ready "$restart_ready"; then
   fail "engine did not become ready after seeding the session"
 fi
 if ! wait_main_ui; then
+  diagnose_ui_failure
   fail "DSH main UI did not become ready after seeding the session"
 fi
 if ! open_sidebar; then

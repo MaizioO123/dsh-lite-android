@@ -87,3 +87,13 @@ jobs:
           disable-animations: true
           script: |
             ADB=adb PYTHON=python3 bash scripts/prroot-regression-emulator.sh app/build/outputs/apk/x64/debug/app-x64-debug.apk
+
+      - name: Upload regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: prroot-regression-diagnostics
+          path: |
+            prroot-diagnostics.txt
+            prroot-failure.png
+          if-no-files-found: ignore
