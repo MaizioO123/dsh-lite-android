@@ -97,7 +97,7 @@ class RuntimePackInstrumentedTest {
             dshVersion = label,
             nodeVersion = "24.22.3",
             ubuntuVersion = "24.04.5",
-            prootVersion = "5.1.107.106",
+            prootVersion = "5.1.107.107",
             rootfs = "rootfs-$abi.tar.xz",
             rootfsSha256 = if (corruptHash) "0".repeat(64) else sha256(rootfs),
             rootfsBytes = rootfs.size.toLong(),
@@ -142,8 +142,8 @@ class RuntimePackInstrumentedTest {
             xz
         }
         // Simulate DSH userdata holding a PRoot link2symlink link into the
-        // legacy runtime-rootfs link store. Importing a pack must migrate the
-        // bytes and rewrite the link before replacing rootfs.
+        // legacy runtime-rootfs link store. Importing a pack must materialize
+        // the bytes into a regular file before replacing rootfs.
         val oldTarget = File(
             RuntimeInstaller.rootfsDir(fake),
             "root/.l2s/.l2s.session.v4.jsonl.zstd.0123456789ab.tmp0001",
@@ -164,11 +164,11 @@ class RuntimePackInstrumentedTest {
         assertTrue(RuntimeInstaller.isReady(fake))
         assertTrue(RuntimeInstaller.isImportedRuntime(fake))
         assertTrue(File(RuntimeInstaller.rootfsDir(fake), "opt/node/bin/node").isFile)
-        val persistentStore = L2sStore.dir(fake)
-        assertEquals("old session bytes", File(persistentStore, oldTarget.name).readText())
+        assertFalse(Files.isSymbolicLink(userLink.toPath()))
+        assertTrue(Files.isRegularFile(userLink.toPath()))
         assertEquals("old session bytes", userLink.readText())
-        assertTrue(Files.readSymbolicLink(userLink.toPath()).toString().startsWith(persistentStore.absolutePath))
-        assertFalse(File(RuntimeInstaller.rootfsDir(fake), "root/.l2s/${oldTarget.name}").exists())
+        assertFalse(File(fake.filesDir, "userdata/l2s").exists())
+        assertFalse(File(RuntimeInstaller.rootfsDir(fake), "root/.l2s").exists())
 
         val (badZip, _) = createPack("bad", rootfs, corruptHash = true)
         try {

@@ -11,7 +11,7 @@ WORK="$BUILD_ROOT/work"
 DSH_VERSION="${DSH_VERSION:-0.4.0-rc.2}"
 NODE_VERSION="${NODE_VERSION:-24.22.3}"
 UBUNTU_VERSION="${UBUNTU_VERSION:-24.04.5}"
-PROOT_VERSION="5.1.107.106"
+PROOT_VERSION="5.1.107.107"
 TALLOC_VERSION="2.6.0"
 SHMEM_VERSION="0.7"
 UBUNTU_MIRROR="https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
@@ -88,8 +88,8 @@ termux_deb() { # pkg version arch
     *) die "bad pkg $pkg" ;;
   esac
   case "$pkg:$arch" in
-    proot:aarch64) pin=0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa ;;
-    proot:x86_64) pin=e7d830fac451b3af5de9b86fb1aa593d6b63cd3c31794b794342f80347e60dfc ;;
+    proot:aarch64) pin=5436ecca1fa271ec1dfb8e48dd5df9bd2a6eba4e29c7f5066a07bddc7906beb3 ;;
+    proot:x86_64) pin=0a50677953d87827cd24dc7c049496dc5fdd823656096cac74630b2a7ca32f93 ;;
     libtalloc:aarch64) pin=9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d ;;
     libtalloc:x86_64) pin=55769ac31bb6ff4ac4ef3df9e12d4d78a48ac788047d3b45581bdcf577c93fff ;;
     libandroid-shmem:aarch64) pin=0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6 ;;
@@ -166,7 +166,7 @@ build_abi() {
   rm -rf "$rootfs/opt/node/include" "$rootfs/opt/node/share" \
          "$rootfs/opt/node/README.md" "$rootfs/opt/node/CHANGELOG.md"
   mkdir -p "$rootfs/usr/local/bin" "$rootfs/opt/dsh" "$rootfs/etc/dsh-lite" \
-           "$rootfs/root/.dsh" "$rootfs/root/.l2s" "$rootfs/root/workspace" \
+           "$rootfs/root/.dsh" "$rootfs/root/workspace" \
            "$rootfs/var/lib/dsh-lite/shm" "$rootfs/var/lib/dsh-lite/empty" \
            "$rootfs/opt/dsh-lite/direct" "$rootfs/tmp"
   cp -a "$prefix/." "$rootfs/opt/dsh/"
@@ -205,7 +205,7 @@ EOF
   cat > "$rootfs/etc/dsh-lite/web.patch.yml" <<'EOF'
 # Add preview-time profile overrides here (passed with --patch by the app).
 EOF
-  chmod 0700 "$rootfs/root" "$rootfs/root/.dsh" "$rootfs/root/.l2s"
+  chmod 0700 "$rootfs/root" "$rootfs/root/.dsh"
   chmod 0755 "$rootfs/root/workspace" "$rootfs/var/lib/dsh-lite/empty"
   chmod 1777 "$rootfs/var/lib/dsh-lite/shm" "$rootfs/tmp"
   # sanity: node + dsh present in guest tree

@@ -1,5 +1,23 @@
 # 更新日志
 
+## [0.13.1] - 2027-01-02
+
+### 数据恢复与 `.l2s` 回归修复
+- **旧会话消失的根因**：0.13.0 把 PRoot `--link2symlink` 的集中存储放到 `files/userdata/l2s` 并通过 `PROOT_L2S_DIR` 指定。该路径位于 rootfs 和所有 bind 挂载之外；PRoot 对位于 bind 挂载（`/root/.dsh`）中的 fakelink 仍能用 `lstat` 伪装成普通文件，但解析 `open` 时会走 guest 路径翻译，目标不可达并返回 ENOENT。DSH 因此列不出旧会话，后续 workspace 写入还会过滤掉未能索引的会话 ID。数据字节没有丢失。
+- **修复方案**：`L2sStore` 改为在引擎启动和运行时切换前，把指向旧 `rootfs/root/.l2s` 或 0.13.0 集中 `files/userdata/l2s` 的可见 fakelink 实体化为普通文件（用宿主解析最终字节、原子替换），验证用户数据无残留后删除旧存储目录。`DshService` 不再设置 `PROOT_L2S_DIR`；之后 PRoot 默认把中间/最终 l2s 文件放在原文件同目录，DSH 会话与 l2s 链一起留在 userdata 的 bind 挂载内，重建运行时不再影响它们。
+- 恢复后的旧会话若在 0.13.0 已被 DSH 从 workspace 归属中过滤，会出现在“未分组”（或归档）中；本版不自动改写 `workspace.json` 的归属/归档状态。
+- 备份/恢复继续展开旧的外部 l2s 链接；同根内的 PRoot 默认 l2s 链（用户链接、中间链接、最终文件）随备份保留并在恢复后可解析。
+
+### 构建修复
+- PRoot 固定版本升级为 **5.1.107.107**，同步更新 arm64 / x86_64 deb 的 SHA-256。修复 Termux 下架旧 `5.1.107.106` 后全新 clone / 干净缓存运行 `runtime/build-runtime.sh` 会 404 的问题。
+- 新运行时不再创建 `rootfs/root/.l2s` 占位目录；两个 ABI 的运行时重新构建并用原 ECDSA 密钥重新签名。运行时代码/DSH 版本保持不变（0.4.0-rc.2 / Node 24.22.3 / Ubuntu 24.04.5）。
+- `runtime/README.md` 更新为准确的 0.13.1 `.l2s` 说明。
+
+### 测试与验证
+- JVM 单测 70 个：`L2sStoreTest` 5 个（缺失/空存储、userdata 与旧 rootfs 存储实体化、普通符号链接保留、不可实体化时保留旧存储；本机 Windows 上 3 个需符号链接的用例按宿主能力跳过，Linux CI 运行）。仪器测试 17 个：`L2sStoreInstrumentedTest` 2 个、`DataBackupInstrumentedTest` 新增同根 PRoot l2s 链备份往返 1 个、`RuntimePackInstrumentedTest` 改为验证导入运行时前实体化。Android Lint 0 issues。
+- 模拟器用真实备份数据复现并验证 0.13.0 → 0.13.1 升级：0.13.0 中一个会话是集中 l2s fakelink、另一个是普通文件，侧栏只显示普通文件会话；升级后迁移日志记录实体化，侧栏“未分组”恢复两个旧会话。
+- 直接用 App 自带 PRoot 验证：集中 `files/userdata/l2s` 的链接 `lstat` 显示 818743 字节普通文件但 `head` 返回 `No such file or directory`；取消 `PROOT_L2S_DIR` 后 PRoot 默认布局在 userdata bind 与 rootfs 中创建/读取同目录硬链接均成功。
+
 ## [0.13.0] - 2027-01-02
 
 ### 数据安全与迁移

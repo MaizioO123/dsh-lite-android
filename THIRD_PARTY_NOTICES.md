@@ -6,7 +6,7 @@ DSH Lite for Android 打包了以下第三方组件；完整许可文本以各�
 |---|---|---|---|
 | DeepSeek Harness (`@deepseek-ai/dsh` 及其 npm 依赖) | `0.4.0-rc.1`，npm 上游包 | 以各包 `LICENSE` 为准（DSH 核心为 MIT） | 运行时 `dsh --profile web` 使用，未合入 DSH Go 补丁 |
 | DSH Go `runtime/direct/dns.mjs`、`proot-dns.mjs` | [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go) | AGPL-3.0 | 仅作为 Node.js `--import` 预加载，修复 PRoot 下的 DNS 解析；未使用其名称/Logo/素材 |
-| Termux PRoot | `5.1.107.106`，[termux/proot](https://github.com/termux/proot) | GPL-2.0 | 以 `libproot.so`、`libproot-loader.so` 形式打包 |
+| Termux PRoot | `5.1.107.107`，[termux/proot](https://github.com/termux/proot) | GPL-2.0 | 以 `libproot.so`、`libproot-loader.so` 形式打包 |
 | libtalloc | `2.6.0`，Termux 包 | LGPL-3.0-or-later | PRoot 依赖 |
 | libandroid-shmem | `0.7`，Termux 包 | 见 Termux 包内说明 | PRoot 依赖 |
 | Node.js | `24.22.3` linux-arm64 / linux-x64 官方构建 | MIT 及第三方许可 | 随官方 tarball 分发，附带 `LICENSE` |

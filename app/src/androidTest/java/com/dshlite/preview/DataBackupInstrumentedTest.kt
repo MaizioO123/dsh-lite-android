@@ -71,6 +71,46 @@ class DataBackupInstrumentedTest {
     }
 
     @Test
+    fun coLocatedProotL2sChainRoundTripsInsideTheBackup() {
+        val root = File(parent, "userdata-colocated-l2s")
+        val dsh = File(root, "dsh").apply { mkdirs() }
+        File(root, "workspace").mkdirs()
+        File(dsh, "config.json").writeText("{\"ok\":true}")
+        val sessionDir = File(dsh, "sessions/project/session-1").apply { mkdirs() }
+        val finalFile = File(sessionDir, ".l2s.session.v4.jsonl.zstd.8f3b1c2d.tmp0001.0001")
+            .apply { writeText("co-located session bytes") }
+        val intermediate = File(sessionDir, ".l2s.session.v4.jsonl.zstd.8f3b1c2d.tmp0001")
+        Files.createSymbolicLink(intermediate.toPath(), Paths.get(finalFile.name))
+        val sessionLink = File(sessionDir, "session.v4.jsonl.zstd")
+        Files.createSymbolicLink(sessionLink.toPath(), Paths.get(intermediate.name))
+
+        val zipFile = File(parent, "colocated-l2s-backup.zip")
+        val info = zipFile.outputStream().use { out ->
+            DataBackup.export(context, out, root)
+        }
+        // config.json plus the regular final l2s file; the two symlinks are
+        // recorded in the manifest and stay inside the backup root.
+        assertEquals(2, info.entries)
+        assertEquals(2, info.symlinks)
+        assertEquals(0, info.dereferenced)
+        assertEquals(0, info.skippedDangling)
+
+        val restoredRoot = File(parent, "restored-colocated-l2s")
+        val restored = DataBackup.restore(zipFile, restoredRoot)
+        assertEquals(2, restored.symlinks)
+        val restoredLink = File(restoredRoot, "dsh/sessions/project/session-1/session.v4.jsonl.zstd")
+        assertTrue(Files.isSymbolicLink(restoredLink.toPath()))
+        assertTrue(restoredLink.isFile)
+        assertEquals("co-located session bytes", restoredLink.readText())
+        val restoredIntermediate = File(
+            restoredRoot,
+            "dsh/sessions/project/session-1/.l2s.session.v4.jsonl.zstd.8f3b1c2d.tmp0001",
+        )
+        assertTrue(Files.isSymbolicLink(restoredIntermediate.toPath()))
+        assertEquals("co-located session bytes", restoredIntermediate.readText())
+    }
+
+    @Test
     fun rejectsPathTraversalAndKeepsOutsideDirectoryClean() {
         val root = File(parent, "userdata").apply { mkdirs() }
         val zipFile = File(parent, "evil.zip")

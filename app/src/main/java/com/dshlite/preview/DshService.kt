@@ -150,8 +150,9 @@ class DshService : Service() {
             if (l2s.migrated) {
                 appendLog(
                     logFile,
-                    "l2s migrated to userdata: files=${l2s.copiedFiles} links=${l2s.rewrittenLinks} " +
-                        "legacyRemoved=${l2s.legacyRemoved}",
+                    "l2s materialized for PRoot: links=${l2s.materializedLinks} " +
+                        "storesRemoved=${l2s.removedStores} skipped=${l2s.skippedLinks} " +
+                        "remaining=${l2s.remainingLiveLinks}",
                 )
             }
             val dshData = UserData.dshDir(this)
@@ -244,7 +245,13 @@ class DshService : Service() {
             env["ANDROID_DATA"] = System.getenv("ANDROID_DATA") ?: "/data"
             env["PROOT_LOADER"] = "$nativeDir/libproot-loader.so"
             env["PROOT_TMP_DIR"] = tmp.absolutePath
-            env["PROOT_L2S_DIR"] = L2sStore.dir(this).absolutePath
+            // Deliberately leave PROOT_L2S_DIR unset. PRoot's faked hard links
+            // in the bind-mounted user data are readable only when their l2s
+            // backing files live in the same directory (and therefore in the
+            // same bind mount). The default co-located layout stays inside
+            // files/userdata and survives runtime rootfs replacement. Setting
+            // PROOT_L2S_DIR to a shared store outside the rootfs makes lstat()
+            // look successful while open() fails with ENOENT, hiding sessions.
             env["LD_LIBRARY_PATH"] = nativeDir
             env["DSH_PROOT_PID_FILE"] = prootPidFile.absolutePath
             appendLog(logFile, "launching port=$port abi=${RuntimeInstaller.detectAbi()}")

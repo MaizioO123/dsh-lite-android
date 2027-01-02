@@ -179,7 +179,8 @@ object RuntimeInstaller {
 
     /**
      * User data must be outside the runtime before any switch. This also
-     * migrates PRoot's link store away from the replaceable rootfs.
+     * materializes PRoot faked links from legacy shared stores into regular
+     * files before the old rootfs can disappear.
      */
     private fun migratePersistentStores(context: Context) {
         UserData.ensureMigrated(context)
@@ -187,8 +188,9 @@ object RuntimeInstaller {
         if (migrated.migrated) {
             log(
                 context,
-                "l2s migrated to userdata: files=${migrated.copiedFiles} " +
-                    "links=${migrated.rewrittenLinks} legacyRemoved=${migrated.legacyRemoved}",
+                "l2s materialized for PRoot: links=${migrated.materializedLinks} " +
+                    "storesRemoved=${migrated.removedStores} skipped=${migrated.skippedLinks} " +
+                    "remaining=${migrated.remainingLiveLinks}",
             )
         }
     }

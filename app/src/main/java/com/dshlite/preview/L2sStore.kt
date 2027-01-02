@@ -1,249 +1,222 @@
 package com.dshlite.preview
 
 import android.content.Context
-import android.system.Os
 import java.io.File
+import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 /**
- * Persistent backing store for PRoot's --link2symlink.
+ * Repair PRoot --link2symlink backings left by older app layouts.
  *
- * PROOT_L2S_DIR is a host path, and faked hard links store absolute host
- * paths into it. DSH keeps some session / attachment bytes in this store.
- * It must therefore live in files/userdata (outside replaceable rootfs).
+ * PRoot stores a faked hard link through two files next to the first name:
+ * a session log at <dir>/session.v4.jsonl.zstd becomes a symlink to
+ * <dir>/.l2s.session.v4.jsonl.zstd0001, which points to the final file
+ * <dir>/.l2s.session.v4.jsonl.zstd0001.0001. That co-located layout is
+ * inside the same rootfs directory or bind mount as the visible name, so
+ * PRoot's path translation can resolve it on every read.
  *
- * Upgrading from 0.12.x: the old store was <rootfs>/root/.l2s and userdata
- * symlinks point at that absolute host path. [prepare] copies the store into
- * files/userdata/l2s, rewrites every symlink in userdata and the current rootfs
- * to the new prefix, verifies no references remain, and only then removes the
- * legacy directory. Existing links on disk are replaced atomically link by link.
+ * 0.12.x kept one shared store at <rootfs>/root/.l2s, and 0.13.0 moved it to
+ * files/userdata/l2s with PROOT_L2S_DIR set. The 0.13.0 location is outside
+ * the rootfs and outside every bind mount that exposes user data. PRoot's
+ * lstat() emulation still reports a faked link as a regular file, but
+ * open()/read() cannot translate the host-absolute target and fail with
+ * ENOENT. DSH then cannot list the session even though the bytes exist.
+ *
+ * This migration converts every visible symlink whose target lies inside a
+ * legacy shared store into a regular file, then removes the store once no
+ * live references remain. The app no longer sets PROOT_L2S_DIR, so new PRoot
+ * links use the default co-located layout and stay persistent inside
+ * files/userdata alongside the data they represent.
  */
 object L2sStore {
     const val LEGACY_GUEST_PATH = "root/.l2s"
-    private const val DIR_NAME = "l2s"
+    private const val LEGACY_USERDATA_DIR = "l2s"
+    private const val MATERIALIZE_PREFIX = ".l2s-materialize-"
     private val lock = Any()
 
     data class Migration(
         val migrated: Boolean = false,
-        val copiedFiles: Int = 0,
-        val rewrittenLinks: Int = 0,
-        val legacyRemoved: Boolean = false,
+        val materializedLinks: Int = 0,
+        val removedStores: Int = 0,
+        val skippedLinks: Int = 0,
+        val remainingLiveLinks: Int = 0,
     )
 
-    fun dir(context: Context): File = File(UserData.rootDir(context), DIR_NAME)
-
-    /**
-     * Ensure the persistent store exists and migrate a legacy rootfs store.
-     * Call while the engine is stopped (before engine launch or a runtime switch).
-     */
     fun prepare(context: Context): Migration = synchronized(lock) {
-        ensureDir(dir(context))
-        migrateLegacyLocked(RuntimeInstaller.rootfsDir(context), UserData.rootDir(context))
+        materializeLegacy(RuntimeInstaller.rootfsDir(context), UserData.rootDir(context))
     }
 
     /**
-     * Pure filesystem entry point for tests and migration diagnostics. The
-     * persistent store is always <userDataRoot>/l2s.
+     * Pure filesystem entry point for tests and diagnostics.
+     *
+     * [rootfs] is the current runtime rootfs and [userDataRoot] is
+     * files/userdata. Both the old rootfs store and the 0.13.0 userdata store
+     * are considered. Idempotent: after a successful run no legacy store or
+     * reference remains, so later calls return immediately.
      */
-    fun migrateLegacy(rootfs: File, userDataRoot: File): Migration = synchronized(lock) {
-        migrateLegacyLocked(rootfs, userDataRoot)
-    }
-
-    private fun migrateLegacyLocked(rootfs: File, userDataRoot: File): Migration {
-        val legacy = File(rootfs, LEGACY_GUEST_PATH)
-        val target = File(userDataRoot, DIR_NAME)
-        val legacyPath = legacy.toPath()
-        if (!legacy.exists() && !Files.isSymbolicLink(legacyPath)) return Migration()
-        if (Files.isSymbolicLink(legacyPath)) {
-            throw IllegalStateException("旧 .l2s 是符号链接，拒绝迁移：${legacy.absolutePath}")
+    fun materializeLegacy(rootfs: File, userDataRoot: File): Migration = synchronized(lock) {
+        val stores = legacyStores(rootfs, userDataRoot)
+        if (stores.isEmpty()) return Migration()
+        if (stores.all { isEmptyDirectory(it.path) }) {
+            // Runtime packs up to 0.13.0 contain an empty root/.l2s
+            // placeholder. Remove it without scanning potentially large user
+            // data; there is nothing in an empty store to materialize.
+            var removed = 0
+            for (store in stores) {
+                if (deleteTreeNoFollow(store.path)) removed++
+            }
+            return Migration(migrated = removed > 0, removedStores = removed)
         }
-        if (!legacy.isDirectory) {
-            throw IllegalStateException("旧 .l2s 不是目录：${legacy.absolutePath}")
-        }
-        if (legacy.listFiles().isNullOrEmpty()) return Migration()
 
-        ensureDir(target)
-        val copied = IntArray(1)
-        copyChildren(legacy, target, copied)
+        val materialized = IntArray(1)
+        val skipped = IntArray(1)
+        materializeIn(userDataRoot, stores, ignoreErrors = false, materialized, skipped)
+        materializeIn(rootfs, stores, ignoreErrors = true, materialized, skipped)
 
-        val mappings = pathMappings(legacy, target)
-        val rewritten = IntArray(1)
-        rewriteLinks(userDataRoot, mappings, rewritten, skip = null, ignoreErrors = false)
-        // The rootfs is replaceable runtime. PRoot's bind placeholders (for
-        // example rootfs/system) can intentionally be unreadable; a failure to
-        // scan one of them must not block userdata migration or engine launch.
-        rewriteLinks(
-            rootfs,
-            mappings,
-            rewritten,
-            skip = legacy.toPath().toAbsolutePath().normalize(),
-            ignoreErrors = true,
-        )
+        val userLive = IntArray(1)
+        val rootLive = IntArray(1)
+        countLiveLinks(userDataRoot, stores, ignoreErrors = false, userLive)
+        countLiveLinks(rootfs, stores, ignoreErrors = true, rootLive)
 
-        val remaining = countLegacyLinks(userDataRoot, mappings, skip = null, ignoreErrors = false) +
-            countLegacyLinks(
-                rootfs,
-                mappings,
-                skip = legacy.toPath().toAbsolutePath().normalize(),
-                ignoreErrors = true,
-            )
-        if (remaining > 0) {
+        if (userLive[0] > 0) {
             throw IllegalStateException(
-                "迁移 .l2s 后仍有 $remaining 个符号链接指向旧目录，未删除旧数据",
+                "旧 .l2s 中仍有 ${userLive[0]} 个用户数据链接未能实体化，已保留旧目录并停止启动",
             )
         }
 
-        val removed = deleteTreeNoFollow(legacy.toPath())
-        return Migration(
+        var removed = 0
+        val remaining = userLive[0] + rootLive[0]
+        if (remaining == 0) {
+            for (store in stores) {
+                if (deleteTreeNoFollow(store.path)) removed++
+            }
+        }
+        Migration(
             migrated = true,
-            copiedFiles = copied[0],
-            rewrittenLinks = rewritten[0],
-            legacyRemoved = removed,
+            materializedLinks = materialized[0],
+            removedStores = removed,
+            skippedLinks = skipped[0],
+            remainingLiveLinks = remaining,
         )
     }
 
-    private fun ensureDir(dir: File) {
-        val path = dir.toPath()
-        if (Files.isSymbolicLink(path) || (dir.exists() && !dir.isDirectory)) {
-            throw IllegalStateException("持久 .l2s 路径不是目录：${dir.absolutePath}")
+    /** A legacy shared store and the path spellings its links may use. */
+    private class Store(
+        val path: Path,
+        val absolute: Path,
+        val canonical: Path,
+    )
+
+    private fun legacyStores(rootfs: File, userDataRoot: File): List<Store> {
+        val candidates = listOf(
+            File(rootfs, LEGACY_GUEST_PATH),
+            File(userDataRoot, LEGACY_USERDATA_DIR),
+        )
+        val stores = ArrayList<Store>()
+        for (candidate in candidates) {
+            val path = candidate.toPath()
+            if (Files.isSymbolicLink(path)) {
+                throw IllegalStateException("旧 .l2s 是符号链接，拒绝迁移：${candidate.absolutePath}")
+            }
+            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) continue
+            if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                throw IllegalStateException("旧 .l2s 不是目录：${candidate.absolutePath}")
+            }
+            val absolute = path.toAbsolutePath().normalize()
+            val canonical = runCatching { path.toRealPath() }.getOrDefault(absolute)
+            stores += Store(path, absolute, canonical)
         }
-        if (!dir.isDirectory && !dir.mkdirs()) {
-            throw IllegalStateException("无法创建持久 .l2s 目录：${dir.absolutePath}")
-        }
-        runCatching { Os.chmod(dir.absolutePath, 0x1C0) } // 0700
+        return stores
     }
 
-    private fun copyChildren(source: File, target: File, copied: IntArray) {
-        val children = source.listFiles()
-            ?: throw IllegalStateException("无法读取旧 .l2s：${source.absolutePath}")
-        for (child in children.sortedBy { it.name }) {
-            val dst = File(target, child.name)
-            val srcPath = child.toPath()
-            val dstPath = dst.toPath()
-            when {
-                Files.isSymbolicLink(srcPath) -> {
-                    if (existsNoFollow(dstPath)) {
-                        if (!Files.isSymbolicLink(dstPath)) {
-                            throw IllegalStateException("迁移 .l2s 发生文件类型冲突：${dst.absolutePath}")
-                        }
-                    } else {
-                        Files.createSymbolicLink(dstPath, Files.readSymbolicLink(srcPath))
-                    }
-                }
-                child.isDirectory -> {
-                    if (Files.isSymbolicLink(dstPath) || (dst.exists() && !dst.isDirectory)) {
-                        throw IllegalStateException("迁移 .l2s 发生文件类型冲突：${dst.absolutePath}")
-                    }
-                    if (!dst.isDirectory && !dst.mkdirs()) {
-                        throw IllegalStateException("无法创建目录：${dst.absolutePath}")
-                    }
-                    copyChildren(child, dst, copied)
-                }
-                child.isFile -> copyRegularFile(child, dst, copied)
-                else -> throw IllegalStateException("旧 .l2s 含不支持的条目：${child.absolutePath}")
-            }
-        }
+    private fun isInside(path: Path, store: Store): Boolean =
+        path.startsWith(store.absolute) || path.startsWith(store.canonical)
+
+    private fun isInsideAnyStore(path: Path, stores: List<Store>): Boolean =
+        stores.any { isInside(path, it) }
+
+    private fun isEmptyDirectory(path: Path): Boolean =
+        runCatching { path.toFile().list()?.isEmpty() == true }.getOrDefault(false)
+
+    private fun storeOfLink(link: Path, stores: List<Store>): Store? {
+        val raw = Files.readSymbolicLink(link)
+        val target = (if (raw.isAbsolute) raw else link.parent.resolve(raw)).normalize()
+        return stores.firstOrNull { isInside(target, it) }
     }
 
-    private fun copyRegularFile(source: File, target: File, copied: IntArray) {
-        val srcPath = source.toPath()
-        val dstPath = target.toPath()
-        if (existsNoFollow(dstPath)) {
-            if (Files.isSymbolicLink(dstPath) || !target.isFile || target.length() != source.length()) {
-                throw IllegalStateException("迁移 .l2s 发生文件冲突：${target.absolutePath}")
-            }
-            return
-        }
-        val tmp = File(target.parentFile, ".l2s-copy-${UUID.randomUUID()}")
-        try {
-            Files.copy(srcPath, tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            tmp.setLastModified(source.lastModified())
-            if (source.canExecute()) tmp.setExecutable(true, false)
-            try {
-                Files.move(tmp.toPath(), dstPath, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp.toPath(), dstPath)
-            }
-            copied[0]++
-        } finally {
-            runCatching { if (tmp.exists()) tmp.delete() }
-        }
-    }
-
-    private fun rewriteLinks(
+    private fun materializeIn(
         root: File,
-        mappings: List<Pair<Path, Path>>,
-        rewritten: IntArray,
-        skip: Path?,
+        stores: List<Store>,
         ignoreErrors: Boolean,
+        materialized: IntArray,
+        skipped: IntArray,
     ) {
-        if (!root.exists()) return
-        Files.walkFileTree(root.toPath(), object : SimpleFileVisitor<Path>() {
+        val rootPath = root.toPath().toAbsolutePath().normalize()
+        if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (skip != null && (dir.toAbsolutePath().normalize() == skip || dir.toAbsolutePath().normalize().startsWith(skip))) {
+                if (isInsideAnyStore(dir.toAbsolutePath().normalize(), stores)) {
                     return FileVisitResult.SKIP_SUBTREE
                 }
                 return FileVisitResult.CONTINUE
             }
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (attrs.isSymbolicLink && rewriteLink(file, mappings)) rewritten[0]++
+                if (attrs.isSymbolicLink && storeOfLink(file, stores) != null) {
+                    try {
+                        if (materializeLink(file, skipped)) materialized[0]++
+                    } catch (e: IOException) {
+                        if (!ignoreErrors) throw e
+                        skipped[0]++
+                    }
+                }
                 return FileVisitResult.CONTINUE
             }
 
-            override fun visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult {
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
                 if (ignoreErrors) return FileVisitResult.CONTINUE
                 throw exc
             }
         })
     }
 
-    private fun rewriteLink(link: Path, mappings: List<Pair<Path, Path>>): Boolean {
-        val raw = Files.readSymbolicLink(link)
-        val rawText = raw.toString()
-
-        if (raw.isAbsolute) {
-            for ((oldPrefix, newPrefix) in mappings) {
-                val oldText = oldPrefix.toString()
-                if (rawText == oldText || rawText.startsWith(oldText + File.separator)) {
-                    val suffix = rawText.substring(oldText.length)
-                    replaceSymlink(link, newPrefix.toString() + suffix)
-                    return true
-                }
-            }
-        }
-
-        val resolved = (if (raw.isAbsolute) raw else link.parent?.resolve(raw))?.normalize() ?: return false
-        for ((oldPrefix, newPrefix) in mappings) {
-            if (resolved.startsWith(oldPrefix)) {
-                val suffix = oldPrefix.relativize(resolved)
-                val newResolved = newPrefix.resolve(suffix)
-                val target = if (raw.isAbsolute) {
-                    newResolved.toString()
-                } else {
-                    link.parent.relativize(newResolved).toString()
-                }
-                replaceSymlink(link, target)
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun replaceSymlink(link: Path, target: String) {
+    /**
+     * Replace one visible fake link with the bytes of its final file. The
+     * target is resolved by the host, which follows the intermediate symlink
+     * inside the legacy store. The replacement is atomic link by link.
+     */
+    private fun materializeLink(link: Path, skipped: IntArray): Boolean {
         val parent = link.parent ?: throw IllegalStateException("符号链接没有父目录：$link")
-        val tmp = parent.resolve(".l2s-relink-${UUID.randomUUID()}")
-        Files.createSymbolicLink(tmp, Paths.get(target))
+        val raw = Files.readSymbolicLink(link)
+        val target = (if (raw.isAbsolute) raw else parent.resolve(raw)).normalize()
+        if (!Files.exists(target)) {
+            skipped[0]++
+            return false
+        }
+        if (!Files.isRegularFile(target)) {
+            skipped[0]++
+            return false
+        }
+        val tmp = parent.resolve(MATERIALIZE_PREFIX + UUID.randomUUID())
         try {
+            Files.copy(
+                target,
+                tmp,
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.COPY_ATTRIBUTES,
+            )
+            val targetFile = target.toFile()
+            val tmpFile = tmp.toFile()
+            tmpFile.setLastModified(targetFile.lastModified())
+            if (targetFile.canExecute()) tmpFile.setExecutable(true, false)
             try {
                 Files.move(
                     tmp,
@@ -254,62 +227,44 @@ object L2sStore {
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(tmp, link, StandardCopyOption.REPLACE_EXISTING)
             }
+            return true
         } finally {
             runCatching { Files.deleteIfExists(tmp) }
         }
     }
 
-    private fun countLegacyLinks(
+    /** Count visible symlinks into a legacy store whose final file still exists. */
+    private fun countLiveLinks(
         root: File,
-        mappings: List<Pair<Path, Path>>,
-        skip: Path?,
+        stores: List<Store>,
         ignoreErrors: Boolean,
-    ): Int {
-        if (!root.exists()) return 0
-        val count = IntArray(1)
-        Files.walkFileTree(root.toPath(), object : SimpleFileVisitor<Path>() {
+        live: IntArray,
+    ) {
+        val rootPath = root.toPath().toAbsolutePath().normalize()
+        if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (skip != null && (dir.toAbsolutePath().normalize() == skip || dir.toAbsolutePath().normalize().startsWith(skip))) {
+                if (isInsideAnyStore(dir.toAbsolutePath().normalize(), stores)) {
                     return FileVisitResult.SKIP_SUBTREE
                 }
                 return FileVisitResult.CONTINUE
             }
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (attrs.isSymbolicLink && pointsIntoLegacy(file, mappings)) count[0]++
+                if (attrs.isSymbolicLink && storeOfLink(file, stores) != null) {
+                    val raw = Files.readSymbolicLink(file)
+                    val target = (if (raw.isAbsolute) raw else file.parent.resolve(raw)).normalize()
+                    if (Files.exists(target)) live[0]++
+                }
                 return FileVisitResult.CONTINUE
             }
 
-            override fun visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult {
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
                 if (ignoreErrors) return FileVisitResult.CONTINUE
                 throw exc
             }
         })
-        return count[0]
     }
-
-    private fun pointsIntoLegacy(link: Path, mappings: List<Pair<Path, Path>>): Boolean {
-        val raw = Files.readSymbolicLink(link)
-        if (raw.isAbsolute) {
-            val rawText = raw.toString()
-            if (mappings.any { (oldPrefix, _) ->
-                    val oldText = oldPrefix.toString()
-                    rawText == oldText || rawText.startsWith(oldText + File.separator)
-                }) return true
-        }
-        val resolved = (if (raw.isAbsolute) raw else link.parent?.resolve(raw))?.normalize() ?: return false
-        return mappings.any { (oldPrefix, _) -> resolved.startsWith(oldPrefix) }
-    }
-
-    private fun pathMappings(legacy: File, target: File): List<Pair<Path, Path>> {
-        val pairs = listOf(
-            legacy.toPath().toAbsolutePath().normalize() to target.toPath().toAbsolutePath().normalize(),
-            legacy.canonicalFile.toPath().toAbsolutePath().normalize() to target.canonicalFile.toPath().toAbsolutePath().normalize(),
-        )
-        return pairs.distinct()
-    }
-
-    private fun existsNoFollow(path: Path): Boolean = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
 
     private fun deleteTreeNoFollow(root: Path): Boolean {
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return true
@@ -320,12 +275,12 @@ object L2sStore {
                 return FileVisitResult.CONTINUE
             }
 
-            override fun postVisitDirectory(dir: Path, exc: java.io.IOException?): FileVisitResult {
+            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
                 if (exc == null && !Files.deleteIfExists(dir)) ok = false
                 return FileVisitResult.CONTINUE
             }
 
-            override fun visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult {
+            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
                 ok = false
                 return FileVisitResult.CONTINUE
             }

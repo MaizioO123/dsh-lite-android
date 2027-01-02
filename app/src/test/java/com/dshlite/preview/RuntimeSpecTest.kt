@@ -19,7 +19,7 @@ class RuntimeSpecTest {
         dshVersion = "0.4.0-rc.2",
         nodeVersion = "24.22.3",
         ubuntuVersion = "24.04.5",
-        prootVersion = "5.1.107.106",
+        prootVersion = "5.1.107.107",
         rootfs = rootfs,
         rootfsSha256 = hash,
         rootfsBytes = 12345,
