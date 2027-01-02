@@ -42,6 +42,7 @@
 - **未分组会话修复（0.13.2）**：设置页“修复未分组会话…”先停止引擎，扫描 `sessions/` 并只读解析会话头（zstd 日志用打包的 zstd-jni 流式读取，不解压整份日志），只考虑“未归档、非空、不属于任何 Workspace、且 header cwd 等于某个 Workspace 默认环境主目录”的会话，按 `workspaceIds` 顺序挂回第一个匹配项。预览会列出将挂回的会话与各跳过原因计数；应用前若 `workspace.json` 已变化会拒绝写入。写入只改会话归属与 `updatedAt`，保留同目录 `.bak-<时间戳>` 备份，原子替换并重新解析校验；失败会恢复原文件。
 - **项目工作区（0.13.2）**：设置页“项目工作区…”管理 `workspace/projects/<名称>`（guest `/root/workspace/projects/<名称>`）下的普通项目目录：可新建、复制 guest 路径、导入文件、重命名未加入 DSH Workspace 的项目；已加入或无法读取 `workspace.json` 时拒绝改目录名，请到官方 UI 改项目标题。项目沿用现有工作区 bind、沙箱授权、备份/仅工作区恢复与导出，不新增 bind，也不由 App 写 Workspace 记录。
 - **存储占用（0.13.2，只读）**：设置页“存储占用（只读）…”后台统计运行时 rootfs、旧/临时残留（`rootfs.old` / `rootfs.tmp`）、日志、缓存/临时、WebView 数据、DSH 配置与会话凭据、工作区（含 Inbox 与项目）、其中项目目录、旧集中式 `.l2s`（如存在）以及设备可用/总空间；不跟随符号链接、不访问 `/sdcard`、不提供清理按钮，不会修改或删除任何文件。
+- **PRoot 端到端防回归（0.13.2）**：新增 `PRoot Regression` workflow 与 `scripts/prroot-regression-emulator.sh`：在 API 35 `google_apis` x86_64 模拟器上用 App 自带 PRoot 读取同目录 fakelink 会话日志并逐字节比对，再重启真实 DSH 验证侧栏会话列表增加。API 30 AOSP 镜像的 WebView 把 DSH UI 渲染为空白且 uiautomator 不暴露 DOM，所以 `Emulator Smoke` 保持 API 30 release APK 的引擎烟测，不运行该 UI 回归。
 - **Android 分享入口（0.12.0）**：DSH Lite 出现在系统分享菜单（`ACTION_SEND` / `ACTION_SEND_MULTIPLE`，文本与任意文件 type）。分享的文本/文件保存到 `workspace/Inbox`（文本为 `shared-<时间戳>.txt`），随后打开 App，无需先启动引擎。
 - **WebView 安全加固（0.12.1）**：顶层导航和引擎返回的界面 URL 只允许精确 origin `http://127.0.0.1:<EngineState.port>`，其他本地端口、`localhost` 别名和外部站点都不会加载进 WebView；外部链接仍交给系统浏览器。`DSHLiteDownload` / `DSHLiteUI` 每个 `@JavascriptInterface` 方法要求每个 WebView 会话随机生成的 256 位 token，缺失或错误直接忽略；token 只通过 native 注入的闭包参数传递，不挂到 `window`、DOM、URL 或 Cookie。
 - **运行时更新包（0.12.0 签名）**：包为 `manifest.json` + `manifest.sig` + `rootfs-<abi>.tar.xz`。App 内置 ECDSA P-256 公钥，导入前先验证 manifest.sig（签名为 manifest.json 原始字节的 SHA256withECDSA），再校验 ABI、rootfs SHA-256 与大小。**未签名或签名不匹配的包会被拒绝**；请使用 0.12.0 或更高 Release 附带的签名运行时包。0.13.1 起 l2s 与用户文件同目录（userdata 内），重建/导入运行时无需复制旧 `.l2s`；旧 0.13.0 集中存储会在切换前被实体化。只替换 rootfs（Node / DSH / Ubuntu），PRoot 原生库仍随 APK。
@@ -108,6 +109,7 @@
 - **无障碍诊断始终可用（0.9.3）**：设置页新增固定按钮“无障碍诊断（始终可用）”，即使“屏幕读取（无障碍）”当前未开启也能打开诊断并复制；诊断新增 `AccessibilityManager` 已启用服务 ID，并为受限设置状态增加多种读取方式的回退与失败原因。无障碍日志的 connected / interrupted / unbound / destroyed 事件增加进程 pid、系统 `accessibility_enabled`、原始 `enabled_accessibility_services` 与 `AccessibilityManager` 服务 ID，便于区分“系统移除设置”“同时段 unbound/重绑”和“进程被杀后新进程无法绑定”。
 - **发布构建**：从 0.9.2 起 GitHub Release 的 APK 是 release 构建（`android:debuggable=false`），与 DSH Go 一致；此前 0.8.x–0.9.1 发布的是 debug 构建。CI 仍构建 debug APK 作为开发产物。
 - **0.13.1 验证（2027-01-02）**：JVM 70 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例按宿主能力跳过；Linux CI 运行）、仪器测试 17 个（模拟器，0 失败 0 跳过）、Android Lint `No issues found`。模拟器真实 0.13.0 → 0.13.1 覆盖升级（`adb install -r`，未卸载）：0.13.0 侧栏只见普通文件会话，集中 l2s fakelink 会话缺失；升级后 `extract.log` 记录 `l2s materialized for PRoot: links=4 storesRemoved=2 skipped=0 remaining=0`，会话文件变成普通文件，运行中的 PRoot 环境没有 `PROOT_L2S_DIR`，侧栏“未分组”恢复两个旧会话。另验证：同目录 fakelink 重启后仍列出；删除 `.complete` 强制重解压运行时后同目录 l2s 链与会话仍在；release x64 全新安装并启动到 DshService 前台 + 3080 监听 38.2 秒（手动轮询，不含 `emulator-smoke.sh` 的 20 秒预等待）。PRoot 5.1.107.107 的两个 ABI 运行时由原 ECDSA 密钥重签，`openssl` 对两包验证 `Verified OK`，公钥 SPKI 指纹不变。构建产物 `versionCode 26 / versionName 0.13.1`，APK 证书 SHA-256 与 0.13.0 相同。CI：Build APK run `53248578236` 成功（version-check / unit-test / lint / build；runtime 缓存未命中，两个 ABI 运行时从零重建成功）；Pages run `53248577022` 成功。Release v0.13.1 已发布（5 资产）；Release 自动触发的 Emulator Smoke run `53250027796` 在 2 分 35 秒通过。
+- **0.13.2 验证（2027-01-02）**：JVM 单测 85 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例跳过，Linux CI 运行）；仪器测试 17 个（本地 Android 15 x86_64 模拟器，`ANDROID_SERIAL=emulator-5554`，0 失败 0 跳过）；Android Lint `No issues found`。模拟器真实 UI：修复按钮预览显示将挂回 2 个会话，跳过已归档 / 已归属 / 空会话各 1 个，应用并重启后侧栏两个会话回到 `workspace` 组；项目页新建 / 导入 / 重命名、已注册保护，官方侧栏出现 Test Project，新会话 header `cwd=/root/workspace/projects/test-renamed`；只读存储页显示各项统计与跳过计数。release x64 全新安装到引擎 ready 约 45 秒；PRoot 回归在全新 release 与 CI 中均通过（真实 PRoot 读取 fixture 字节一致，真实 DSH 侧栏会话标记 0→2）。构建产物 `versionCode 27 / versionName 0.13.2`，APK 证书 SHA-256 不变。CI：Build APK run `53282840629` 成功（version-check / unit-test / lint / build；runtime 缓存命中）；Pages run `53282839029` 成功；PRoot Regression run `53282840544` 成功（约 4 分 55 秒，API 35 `google_apis` x86_64；API 30 AOSP 镜像 WebView 渲染空白且 uiautomator 不暴露 DOM，诊断 run `53281664164`）；Release `v0.13.2` 已发布（Latest，非 Pre-release，5 资产）；Release 自动触发的 Emulator Smoke run `53283648894` 在 2 分 11 秒通过。
 - **0.13.2 功能限制**：会话修复只处理未归档、非空、当前不属于任何 Workspace 且 cwd 精确匹配某个 Workspace 默认环境主目录的会话；其他会话只计数跳过，不改归档 / 标题 / 空会话状态。项目工作区与默认工作区共用同一个 PRoot bind，所以项目也在现有备份、仅工作区恢复和导出范围内；App 不创建或删除 DSH Workspace 记录，已注册项目的标题只能在官方 UI 改。存储页完全只读，不提供清理按钮；同目录 `.l2s` 计入所在目录，不做孤儿分析或删除，旧集中式 `userdata/l2s` 只在存在时报告。
 - **0.13.0 验证**：JVM 69 个、仪器 16 个全部通过，Android Lint 0 issues。模拟器端到端迁移：先在旧 `rootfs/root/.l2s` 放入字节并建立 userdata / workspace / rootfs 符号链接，再启动 App；`dsh.log` 记录 `l2s migrated to userdata: files=1 links=3 legacyRemoved=true`，旧目录删除、链接改写到 `files/userdata/l2s` 且字节可读，运行中的 Proot 环境变量为 `PROOT_L2S_DIR=.../files/userdata/l2s`。删除 `.complete` 强制重建运行时后，持久 l2s 字节与 userdata 链接仍有效；`SettingsActivity` 改为 `exported=false` 后，Launcher 长按“运行状态”静态快捷方式仍能打开设置页（debug 与 release 均实测）。备份/恢复测试验证 userdata/l2s 链接展开为普通文件，删除目标后仍可恢复。release x64 卸载后全新安装，`scripts/emulator-smoke.sh` 73.0 秒通过；release WebView 正常加载 DSH Preview Notice；全新安装后 Proot 环境也确认使用持久 l2s。构建产物 `versionCode 25 / versionName 0.13.0`。CI：Build APK run `53242506958`、Pages run `53242505527`、Release 自动触发的 Emulator Smoke run `53243088092`（smoke job 2 分 34 秒）均成功。
 - **0.12.1 验证**：JVM 67 个、仪器 13 个全部通过，Android Lint 0 issues。调试构建在 Android 15 x86_64 模拟器真实 WebView 中验证：monitor 传入的 bridge token 为 64 位十六进制且未暴露为 window 全局；无 token 的 `appendBlobChunk` 返回 `false`；有效 token 的主题切换可改变系统状态栏。release x64 卸载后全新安装，经 `scripts/emulator-smoke.sh` 91.4 秒通过（DshService 前台、3080 端口监听），DSH 官方 UI 正常加载。构建产物 `versionCode 24 / versionName 0.12.1`。CI：Build APK run `52772118467`、Pages run `52772115511`、Release 自动触发的 Emulator Smoke run `52773277133`（2 分 37 秒）均通过。
@@ -199,6 +201,8 @@ push 到 `main` 或手动触发 `Build APK`：工作流先并行运行三个检�
 
 `Emulator Smoke` workflow 在 Release 发布或手动指定 tag 时运行：先按 android-emulator-runner 文档添加 udev 规则，使 runner 用户可访问 `/dev/kvm`，再在 GitHub-hosted Ubuntu 24.04 的 API 30 AOSP x86_64 模拟器上安装下载的 x86_64 Release APK，用 `scripts/emulator-smoke.sh` 检查 DshService 前台和 `/proc/net/tcp` 的 3080 端口监听。GitHub-hosted runner 的 `/dev/kvm` 默认不属于 runner 用户；缺少该规则时 action 会退化为纯软件 TCG，首次 1.2 GB 运行时解压会超出等待窗口。2026-12-30 的 run `52760172834` 启用 KVM 后 2 分 34 秒通过。本地也可以对已连接的 x86_64 模拟器直接运行同一脚本。
 
+`PRoot Regression` workflow 另在 push 到 `main`（相关路径变化）或手动触发时运行：恢复 / 构建运行时缓存，编译 x86_64 debug APK，在 API 35 `google_apis` x86_64 模拟器（KVM）上运行 `scripts/prroot-regression-emulator.sh`。脚本有模拟器 / `adb root` 守卫，拒绝在实体设备上运行；首次启动的 Preview Notice / Get started 弹窗与全新安装空 `workspaceIds` 都已在脚本中处理，结束时恢复原 `workspace.json` 并清理 fixture。
+
 ### 发布前检查（本地，建议每次发版前跑）
 
 ```bash
@@ -256,6 +260,7 @@ app/                         Android App（Kotlin，单 module）
   src/test/java/...           纯逻辑 JVM 单元测试（JUnit 4）
   src/androidTest/java/...    仪器测试（策略、备份/恢复、运行时包）
   scripts/emulator-smoke.sh   发布前 x86_64 模拟器启动烟测脚本
+  scripts/prroot-regression-emulator.sh  PRoot fakelink + 真实 DSH 会话列表回归脚本
   scripts/release_checksums.py 生成发布资产 SHA256SUMS
 runtime/                     运行时构建脚本与 DNS 预加载
   build-runtime.sh           下载并组装 Ubuntu + Node + DSH + PRoot
@@ -263,7 +268,7 @@ runtime/                     运行时构建脚本与 DNS 预加载
   make-pack.sh               生成可导入的运行时更新包（ZIP）
 docs/                        GitHub Pages 宣传页与截图
 scripts/check_version.py      发版前版本号一致性检查
-.github/workflows/            CI（构建、运行时缓存）与 release 触发的 Emulator Smoke
+.github/workflows/            CI（构建、运行时缓存、PRoot Regression）与 release 触发的 Emulator Smoke
 ```
 
 ## 路线图

@@ -17,7 +17,7 @@
 - 仪器测试 17 个：本地 Android 15 x86_64 模拟器 `connectedX64DebugAndroidTest` 全部通过，0 失败 0 跳过；Android Lint 0 errors / 0 warnings。
 - 模拟器真实 UI 端到端：修复按钮预览 2 个挂回 + 3 类跳过各 1 个 → 应用并重启 → 侧栏回到 workspace；项目页新建 / 导入 / 重命名，已注册保护，DSH 侧栏出现项目 Workspace 并以 `/root/workspace/projects/test-renamed` 为新会话 cwd；只读存储页计算与跳过计数。
 - PRoot 回归脚本在本地通过（WSL 调用 Windows adb 的路径适配包装）：PRoot 读取 fixture 字节一致，真实 DSH 侧栏 session action 标记 4→6。
-- CI：待本次推送后补充 Build APK / Pages / PRoot Regression / Release Emulator Smoke 运行号。
+- CI：Build APK run `53282840629` 成功（version-check / unit-test / lint / build；runtime 缓存命中）；Pages run `53282839029` 成功；PRoot Regression run `53282840544` 成功（约 4 分 55 秒，API 35 `google_apis` x86_64；API 30 AOSP 镜像 WebView 渲染空白且 uiautomator 无 DOM，诊断 run `53281664164`）；Release `v0.13.2` 已发布（Latest，非 Pre-release，5 资产）；Release 自动触发的 Emulator Smoke run `53283648894` 在 2 分 11 秒通过。
 
 ## [0.13.1] - 2027-01-02
 
