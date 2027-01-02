@@ -1,5 +1,29 @@
 # 更新日志
 
+## [0.13.3] - 2027-01-02
+
+### 新功能
+- **APK 应用内更新（仅 APK，不含运行时）**：新增 `UpdateManifest` / `UpdateChecker` / `UpdatePrefs` / `UpdateManager` / `UpdateDownloadService` / `UpdateInstaller` / `UpdateUi`，原生壳层实现检查、提示、下载、校验与系统安装确认，不改 DSH 官方 Web UI。
+  - **检查**：DSH 页面加载完成且引擎运行 4 秒后自动检查；回到前台也会检查。成功检查后 24 小时内不重复，失败后 4 小时再试；默认开启，可在设置页“应用更新”关闭。设置页“检查更新…”手动检查不受节流限制。读取 Pages 静态清单 `docs/update.json`，按 `versionCode` 判断是否有新版本，按当前安装 APK 的 ABI 选择 `arm64-v8a` / `x86_64` 资源；不调用 GitHub API，不携带账号或设备标识。
+  - **提示**：发现新版本弹原生对话框，显示当前版本、新版本、versionCode 与更新说明，按钮“立即更新 / 跳过此版本 / 稍后”。跳过的版本在出现更高 `versionCode` 前不再自动提示；手动检查仍会提示。
+  - **下载**：独立前台服务 `UpdateDownloadService` 下载到 `cacheDir/updates/<asset>.part`，通知与对话框显示进度、支持取消；下载前检查可用空间（`size*2+32MB`），校验预期大小与 SHA-256，成功后原子改名并写入待安装偏好；取消或失败删除 `.part`。
+  - **安装**：下载完成后在后台重新计算 SHA-256，并用 `PackageManager.getPackageArchiveInfo` 检查包名、versionCode 与签名证书；通过后用 `PackageInstaller` 会话（`MODE_FULL_INSTALL`）把 APK 流式写入 `base.apk` 并提交系统确认。首次缺少权限时弹“需要允许安装应用”，通过 `ACTION_MANAGE_UNKNOWN_APP_SOURCES` 跳到系统授权页，返回后自动继续；结果由非导出 `UpdateInstallReceiver` 接收。系统确认始终保留，不静默安装，不需要 FileProvider。成功后删除缓存并清理下载偏好；取消或失败保留已校验安装包供手动重试。
+  - **安全边界**：正式构建清单固定为 `https://maizioo123.github.io/dsh-lite-android/update.json`；APK 只允许 HTTPS 且属于 `github.com/MaizioO123/dsh-lite-android/releases/download/` 或 `maizioo123.github.io/dsh-lite-android/`。仅 debuggable 构建可通过私有 SharedPreferences `dsh_update_debug.manifest_url` 使用 `127.0.0.1 / localhost / 10.0.2.2` 的本地更新源做测试，release 忽略覆盖。新增 `REQUEST_INSTALL_PACKAGES` 特殊访问，不新增危险权限、第三方依赖或 FileProvider。
+  - **边界**：不含运行时 rootfs 自动更新；DSH 新版本仍通过新的 DSH Lite APK 一起发布或走现有签名运行时 ZIP 导入。0.13.2 及更早版本没有更新器，需要最后一次手动安装 0.13.3。
+
+### 发布与工具
+- 新增 `scripts/update_manifest.py`：从两个正式 APK 读取实际大小与 SHA-256，结合 `app/build.gradle.kts` 的 `versionCode` / `versionName` 生成 `docs/update.json`（schema 1、releaseNotes、releaseUrl、两个 ABI 的 name/url/size/sha256）。
+- `scripts/check_version.py` 新增校验 `docs/update.json` 的 schema、版本号、发布页 URL、ABI 安装包文件名、GitHub Release 下载 URL、正整数大小与 64 位小写十六进制 SHA-256，并校验 Gradle 的 `versionCode`。
+- `docs/update.json` 随现有 Pages workflow 发布；发版顺序为先上传 Release 资产（APK、运行时 ZIP、SHA256SUMS），再发布更新清单，避免客户端看到新版本却下载 404。发布资产清单移除旧 0.13.2 APK，`SHA256SUMS` 重新生成（运行时 ZIP 未改动）。
+- 版本：`versionCode 28 / versionName 0.13.3`，minSdk 26 / targetSdk 28；包名、签名证书与 0.13.2 相同（证书 SHA-256 `15756aaf3f5901135972de0f3e0be6a72e328eb1b50bf78508de4a0069194fae`），可覆盖安装保留数据。
+
+### 测试与验证
+- JVM 单测 93 个：新增 `UpdateManifestTest`（5 个：清单解析、畸形清单拒绝、版本 / ABI / URL 评估、域名与本地调试白名单、节流与失败重试）与 `UpdatePrefsTest`（3 个：自动检查默认值与持久化、检查时间与跳过版本、下载状态与待安装标志一起清理）。本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例跳过，Linux CI 运行。
+- 仪器测试 19 个：新增 `UpdateInstallerInstrumentedTest`（2 个：检查已安装 APK 的包名 / versionCode / 签名，拒绝非 APK 文件）；本地 Android 15 x86_64 模拟器 `connectedX64DebugAndroidTest` 全部通过，0 失败 0 跳过。Android Lint 0 errors / 0 warnings。
+- 本地 API 35 x86_64 模拟器端到端（debug 0.13.3 versionCode 28 → 临时测试 APK 0.13.4 versionCode 29）：引擎就绪后自动弹出“发现新版本 0.13.4”；点“立即更新”后前台服务下载 192,417,050 字节并校验 SHA-256；首次无权限时弹引导，“去开启”进入系统授权页，允许后返回自动继续并弹出系统“Do you want to update this app?”确认页；确认后实测升级到 versionCode 29 / 0.13.4，缓存目录与更新偏好清理。另验证设置页手动“检查更新…”（含缓存复用路径）与更新后“已是最新版本”提示；release x64 全新安装可正常加载 DSH UI。
+- 修复端到端发现的两个时序问题：进度对话框关闭后窗口焦点异步恢复，导致下载完成/失败提示被跳过（`onWindowFocusChanged` / 短延迟重查）；关闭“去开启”对话框时焦点短暂回到 Activity，误清待授权标志（拆分 `onWindowFocusGained` 与 `onResume` 的授权处理）。
+- release 构建：arm64 182,012,674 字节（sha256 `6e5d1642ca085e6a9b3301df854d1e9bb3203200fb8bf07888aebe87bea4bbdd`）、x86_64 191,682,146 字节（sha256 `f7da6259cb9d088897af34b4f5857d541e7308f67409ccbea2f29629af8de22c`）；`aapt2` 确认 versionCode 28 / versionName 0.13.3、targetSdk 28、非 debuggable；`apksigner` 确认两个 APK 证书 SHA-256 与 0.13.2 相同。
+
 ## [0.13.2] - 2027-01-02
 
 ### 新功能

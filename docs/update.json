@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "versionCode": 28,
+  "versionName": "0.13.3",
+  "releaseNotes": "应用内更新：启动后或回到前台时自动检查新版本（默认每天最多一次，可在设置中关闭），设置页也可手动检查。发现新版本后可选择立即更新、稍后或跳过此版本。\n\n更新包在后台下载并校验大小与 SHA-256；安装前再确认包名、版本和签名。首次需要允许“安装未知应用”，随后由系统确认安装，不会自动安装。\n\n本版仅支持 APK 更新；运行时仍通过设置页导入签名 ZIP 或重建。0.13.2 用户需手动安装本版一次。",
+  "releaseUrl": "https://github.com/MaizioO123/dsh-lite-android/releases/tag/v0.13.3",
+  "assets": {
+    "arm64-v8a": {
+      "name": "DSH-Lite-0.13.3-arm64.apk",
+      "url": "https://github.com/MaizioO123/dsh-lite-android/releases/download/v0.13.3/DSH-Lite-0.13.3-arm64.apk",
+      "size": 182012674,
+      "sha256": "6e5d1642ca085e6a9b3301df854d1e9bb3203200fb8bf07888aebe87bea4bbdd"
+    },
+    "x86_64": {
+      "name": "DSH-Lite-0.13.3-x86_64.apk",
+      "url": "https://github.com/MaizioO123/dsh-lite-android/releases/download/v0.13.3/DSH-Lite-0.13.3-x86_64.apk",
+      "size": 191682146,
+      "sha256": "f7da6259cb9d088897af34b4f5857d541e7308f67409ccbea2f29629af8de22c"
+    }
+  }
+}

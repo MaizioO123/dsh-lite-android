@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check that the app version is consistent across Gradle, README, docs and CHANGELOG."""
+import json
 import pathlib
 import re
 import sys
@@ -20,6 +21,11 @@ def main() -> int:
         print("error: versionName not found in app/build.gradle.kts")
         return 1
     version = m.group(1)
+    c = re.search(r'versionCode\s*=\s*(\d+)', gradle)
+    if not c:
+        print("error: versionCode not found in app/build.gradle.kts")
+        return 1
+    version_code = int(c.group(1))
 
     readme = read("README.md")
     docs = read("docs/index.html")
@@ -43,6 +49,54 @@ def main() -> int:
 
     if f"## [{version}]" not in changelog:
         errors.append(f"CHANGELOG.md has no '## [{version}]' entry")
+
+    update_path = ROOT / "docs" / "update.json"
+    if not update_path.is_file():
+        errors.append("docs/update.json is missing (run scripts/update_manifest.py)")
+    else:
+        try:
+            update = json.loads(update_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            errors.append(f"docs/update.json is not valid JSON: {exc}")
+            update = {}
+        if update:
+            if update.get("schema") != 1:
+                errors.append("docs/update.json schema must be 1")
+            if update.get("versionName") != version:
+                errors.append(f"docs/update.json versionName is {update.get('versionName')}, expected {version}")
+            if update.get("versionCode") != version_code:
+                errors.append(
+                    f"docs/update.json versionCode is {update.get('versionCode')}, expected {version_code}"
+                )
+            if not isinstance(update.get("releaseNotes"), str) or not update["releaseNotes"].strip():
+                errors.append("docs/update.json releaseNotes must not be empty")
+            expected_release = f"https://github.com/MaizioO123/dsh-lite-android/releases/tag/v{version}"
+            if update.get("releaseUrl") != expected_release:
+                errors.append(f"docs/update.json releaseUrl must be {expected_release}")
+            assets = update.get("assets")
+            if not isinstance(assets, dict):
+                assets = {}
+                errors.append("docs/update.json assets must be an object")
+            for abi, flavor in (("arm64-v8a", "arm64"), ("x86_64", "x86_64")):
+                asset = assets.get(abi)
+                if not isinstance(asset, dict):
+                    errors.append(f"docs/update.json has no {abi} asset")
+                    continue
+                expected_name = f"DSH-Lite-{version}-{flavor}.apk"
+                expected_url = (
+                    "https://github.com/MaizioO123/dsh-lite-android/releases/download/"
+                    f"v{version}/{expected_name}"
+                )
+                if asset.get("name") != expected_name:
+                    errors.append(f"docs/update.json {abi} asset name must be {expected_name}")
+                if asset.get("url") != expected_url:
+                    errors.append(f"docs/update.json {abi} asset URL must be {expected_url}")
+                size = asset.get("size")
+                if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+                    errors.append(f"docs/update.json {abi} asset size must be a positive integer")
+                sha = asset.get("sha256")
+                if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+                    errors.append(f"docs/update.json {abi} asset sha256 must be 64 lowercase hex digits")
 
     if errors:
         for e in errors:

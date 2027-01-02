@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- In-app update: stream a verified APK into the system installer UI. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Usage access is granted by the user in system special-access settings. -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
@@ -106,6 +108,14 @@
 
         <service
             android:name=".DownloadService"
+            android:exported="false" />
+
+        <service
+            android:name=".UpdateDownloadService"
+            android:exported="false" />
+
+        <receiver
+            android:name=".UpdateInstallReceiver"
             android:exported="false" />
 
         <service

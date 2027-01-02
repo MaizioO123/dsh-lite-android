@@ -1,6 +1,6 @@
 # DSH Lite for Android — 开发记录
 
-> 最后更新：2027-01-02。当前版本 **0.13.1**（修复 0.13.0 集中 `PROOT_L2S_DIR=files/userdata/l2s` 导致旧会话不可见：不再设置 `PROOT_L2S_DIR`，启动/切换前把旧集中存储中的 fakelink 实体化为普通文件，之后 PRoot 默认同目录 l2s 保存在 userdata bind 内；PRoot 升级到 5.1.107.107 并重签两个运行时；保留 `SettingsActivity` 非导出、`SHA256SUMS`、0.12.1 WebView 安全加固、0.12.0 的导入/导出与分享、备份预览/选择性恢复、运行时包签名、手机操控增强、设置页拆分、CI 缓存/烟测，以及 0.11.0 加密备份/日志轮转与 0.10.1 `.l2s` 事故修复；lint 0 issues；70 JVM / 17 仪器测试）。0.9.4 及之前的历史见下文；**vivo 无障碍结论保留**：手动开启会被系统清空，现有“自动恢复无障碍” + `WRITE_SECURE_SETTINGS` 在 V2546A 手机与 iPA2693 平板验证有效，用户明确不需要独立保活。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
+> 最后更新：2027-01-02。当前版本 **0.13.3**（新增 **APK 应用内更新**：启动 / 回前台自动检查与设置页手动检查、更新提示、前台服务下载与 SHA-256 校验、包名 / 版本 / 签名复核、`PackageInstaller` 系统确认与“安装未知应用”授权引导；不自动安装、不包含运行时更新。保留 0.13.2 的会话修复 / 项目工作区 / 只读存储页 / PRoot 回归、0.13.1 的同目录 l2s、WebView 安全加固、备份与签名运行时包等全部功能；lint 0 issues；93 JVM / 19 仪器测试）。0.9.4 及之前的历史见下文；**vivo 无障碍结论保留**：手动开启会被系统清空，现有“自动恢复无障碍” + `WRITE_SECURE_SETTINGS` 在 V2546A 手机与 iPA2693 平板验证有效，用户明确不需要独立保活。本文件记录功能状态、关键设计决策、权限与安全模型、发版检查和待办，方便后续维护。
 
 ## 1. 项目定位与硬约束
 
@@ -121,6 +121,8 @@
 - 权限与 Shizuku：清单声明 `WRITE_SECURE_SETTINGS`（受保护权限）与 `moe.shizuku.manager.permission.API_V23`，并注册 `rikka.shizuku.ShizukuProvider`；依赖 `dev.rikka.shizuku:api/provider:13.1.5`。设置页“自动恢复无障碍”弹窗可复制 `adb shell pm grant com.dshlite.preview android.permission.WRITE_SECURE_SETTINGS`；或点“通过 Shizuku 授予”：`ShizukuGrant` 请求 Shizuku 权限，绑定 `SecureSettingsGrantService`（Shizuku UserService，shell/root 进程，AIDL `ISecureSettingsGrant`），执行 `pm grant --user <id> <本包> WRITE_SECURE_SETTINGS`，调用前校验 caller UID 与包名。Shizuku 未运行时应用不崩溃，回退显示 ADB 命令。手机操控本身不依赖 Shizuku。
 - 悬浮确认窗：`SYSTEM_ALERT_WINDOW`，用于在操控其他应用时显示确认弹窗。
 
+- **应用内更新（0.13.3）**：新增 `REQUEST_INSTALL_PACKAGES`（特殊访问“安装未知应用”，不是运行时危险权限）用于 `PackageInstaller` 会话安装；`UpdateDownloadService` 与 `UpdateInstallReceiver` 均 `exported=false`，安装 `PendingIntent` 指向显式包内的非导出 receiver。正式构建清单固定为 `https://maizioo123.github.io/dsh-lite-android/update.json`；APK 只接受 HTTPS，且 host/path 属于 `github.com/MaizioO123/dsh-lite-android/releases/download/` 或 `maizioo123.github.io/dsh-lite-android/`。仅 debuggable 构建可用私有 SharedPreferences `dsh_update_debug` 的 `manifest_url` 指定 `127.0.0.1 / localhost / 10.0.2.2` 的 http(s) 开发清单与 APK 地址；release 忽略该覆盖。检查只发匿名 GET，不带账号 / 会话 / 设备标识。下载文件只写入 `cacheDir/updates`，文件名由清单解析校验（安全 `.apk` 名、不接受路径分隔符），下载前校验大小（0, 512 MB]、SHA-256 为 64 位 hex 并检查可用空间 `size*2+32MB`。安装前复核本机当前版本、SHA-256、APK 包名、versionCode 与签名证书；系统安装确认不可绕过，状态回调只处理确认 Intent 与清理/保留缓存，不执行静默安装。下载取消 / 失败会删除 `.part`；系统安装取消 / 失败保留已校验安装包但不自动重试。
+
 ### 手机操控
 
 - **总开关**：默认关闭，仅存内存，App 进程重启后自动复位关闭；开启前校验无障碍与悬浮窗已授权；开启时显示常驻通知（紧急停止按钮）。
@@ -152,10 +154,10 @@ python3 scripts/check_version.py
 ./gradlew :app:connectedX64DebugAndroidTest --stacktrace --no-daemon   # 需要 x86_64 模拟器
 ```
 
-- JVM 单元测试（85 个，Linux CI 运行；本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例按宿主能力跳过）：在 0.13.1 的 70 个基础上新增 `WorkspaceRepairTest`（6：plain / zstd 会话头、各跳过原因、应用与备份、过期计划拒绝、损坏 workspace.json、空计划）、`ProjectsTest`（5：名称校验、创建 / 重命名、已注册保护、不可读 registry、符号链接忽略）与 `StorageReportTest`（4：统计、缺失路径、不跟随符号链接、字节格式化）；`L2sStoreTest` 现为 5 个。Robolectric 4.14.1 的下载锁与缓存被重定向到 `app/build/robolectric-home`（测试 JVM 的 `user.home`），不依赖用户主目录写权限。
-- 仪器测试（17 个，AndroidX Test / `connectedX64DebugAndroidTest`；2027-01-02 在本地 Android 15 x86_64 模拟器重跑 17 / 17 通过，0 跳过）：`ControlPolicyInstrumentedTest`（2）、`DataBackupInstrumentedTest`（7，含加密往返、错误口令、选择性恢复、持久 l2s 展开与同根 PRoot l2s 链）、`L2sStoreInstrumentedTest`（2，符号链接迁移、不可读 bind 占位目录）、`RuntimePackInstrumentedTest`（3，导入前迁移旧 l2s、签名与未签名拒绝）、`WorkspaceFilesInstrumentedTest`（3，导入不覆盖、分享文本、分享文件）。CI 的 build.yml 不运行仪器测试，需要在本地模拟器执行；运行前务必设置 `ANDROID_SERIAL=emulator-5554`，否则 Gradle 会把其他已连接设备也纳入并卸载其上的 App。
+- JVM 单元测试（93 个，Linux CI 运行；本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例按宿主能力跳过）：在 0.13.2 的 85 个基础上新增 `UpdateManifestTest`（5：清单解析、畸形清单拒绝、版本 / ABI / URL 评估、域名与本地调试白名单、24 小时节流与 4 小时失败重试）与 `UpdatePrefsTest`（3：自动检查默认值与持久化、检查时间与跳过版本、下载状态与待安装标志一起清理）；0.13.2 新增的 `WorkspaceRepairTest`（6）、`ProjectsTest`（5）、`StorageReportTest`（4）继续保留，`L2sStoreTest` 仍为 5 个。Robolectric 4.14.1 的下载锁与缓存被重定向到 `app/build/robolectric-home`（测试 JVM 的 `user.home`），不依赖用户主目录写权限。
+- 仪器测试（19 个，AndroidX Test / `connectedX64DebugAndroidTest`；2027-01-02 在本地 Android 15 x86_64 模拟器重跑 19 / 19 通过，0 跳过）：`ControlPolicyInstrumentedTest`（2）、`DataBackupInstrumentedTest`（7，含加密往返、错误口令、选择性恢复、持久 l2s 展开与同根 PRoot l2s 链）、`L2sStoreInstrumentedTest`（2，符号链接迁移、不可读 bind 占位目录）、`RuntimePackInstrumentedTest`（3，导入前迁移旧 l2s、签名与未签名拒绝）、`WorkspaceFilesInstrumentedTest`（3，导入不覆盖、分享文本、分享文件）、`UpdateInstallerInstrumentedTest`（2，检查当前已安装 APK 的包名 / versionCode / 签名，拒绝非 APK 文件）。CI 的 build.yml 不运行仪器测试，需要在本地模拟器执行；运行前务必设置 `ANDROID_SERIAL=emulator-5554`，否则 Gradle 会把其他已连接设备也纳入并卸载其上的 App。
 - Android Lint：`abortOnError = true`；禁用 `ExpiredTargetSdkVersion`（targetSdk 28 有意选择）、`GradleDependency` / `AndroidGradlePluginVersion`（本地 SDK/AGP 工具链有意固定）；当前 **0 errors / 0 warnings**。
-- 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致。
+- 版本一致性：`app/build.gradle.kts` 的 `versionName` 必须与 README 当前版本、docs 版本、CHANGELOG 条目、安装包文件名一致；`scripts/check_version.py` 还会校验 `versionCode` 与 `docs/update.json`（schema 1、版本、Release tag / download URL、ABI 文件名、正整数大小、64 位小写 SHA-256），清单由 `scripts/update_manifest.py` 从最终 release APK 计算生成。不要手填 APK 大小或哈希。
 
 ### 构建 APK
 
@@ -186,12 +188,14 @@ bash runtime/make-pack.sh
 
 1. 确定新版本号；改 `app/build.gradle.kts` 的 `versionCode` / `versionName`。
 2. 更新 `README.md` 当前版本、安装文件名、功能与限制；`docs/index.html` 版本与安装文件名；`CHANGELOG.md` 新条目。
-3. 生成 `release-notes-vX.md`（本目录外：`dsh-lite-build/`）。
-4. 跑版本检查、单元测试、lint；构建 arm64 + x64；本地冒烟（至少启动/工具列表/关键功能）。
-5. 更新 `deliverables/dsh-lite/`（两个 APK、README、新截图），删除旧版 APK。
-6. 同步源码到发布暂存（排除 build / runtime assets / keystore / local.properties），commit、push。
-7. `gh release create vX ...` 上传两个 APK 与发布说明；等 `Build APK` CI 全部 job 通过。
-8. 通知用户覆盖安装（数据保留并自动迁移）。
+3. 生成 `release-notes-vX.md`（本目录外：`dsh-lite-build/`）；更新清单的 `releaseNotes` 用简短纯文本（可复用的 `update-notes-vX.txt`）。
+4. 跑版本检查、单元测试、lint；构建 arm64 + x64 release 与 debug；本地冒烟（至少启动/引擎/关键功能）。应用内更新必须在模拟器用“旧 versionCode debug APK + 本地测试清单 + 新 versionCode 测试 APK”走完检查 → 下载校验 → 权限 → 系统确认 → 实际升级；release 的线上清单路径另做一次手动检查。
+5. 更新 `deliverables/dsh-lite/`（两个 APK 改成 `DSH-Lite-<version>-<arm64|x86_64>.apk`、README、新截图），删除旧版 APK；运行时 ZIP 未变时保留。
+6. 用交付/暂存目录中的正式 APK 与 `update-notes-vX.txt` 运行 `scripts/update_manifest.py` 生成 `docs/update.json`，再运行 `scripts/check_version.py` 与 `scripts/release_checksums.py`；用 `aapt2` / `apksigner` 核对版本、非 debuggable 与证书。
+7. 同步源码到发布暂存（排除 build / runtime assets / keystore / local.properties），commit、push `main`；等 `Build APK`、`Pages`、`PRoot Regression` 全部 job 通过。首次引入更新器（0.13.3）时旧客户端没有更新器，清单与 Release 同批发布不会触发下载；之后发版应先把 Release 资产上传并确认可下载，再部署包含新 `docs/update.json` 的 Pages，避免客户端看到新版本却下载 404。
+8. `gh release create vX <两个 APK> <两个运行时 ZIP> <SHA256SUMS> --target main --title ... --notes-file ... --latest`；确认 5 个资产上传完成，等待 Release 自动触发的 `Emulator Smoke` 通过。
+9. 确认 Pages 上的 `update.json` 与 Release 资产 URL 可访问；把 CI / Release run ID 与最终验证记录补进 README、CHANGELOG、DEVELOPMENT、交付 README、release notes 与 HANDOFF，docs-only 提交推送（只重新触发 Build APK / Pages）。
+10. 通知用户覆盖安装（数据保留并自动迁移）；应用内更新只会在已安装 0.13.3 或更高版本后生效。
 
 ## 8. 已知限制
 
@@ -202,10 +206,11 @@ bash runtime/make-pack.sh
 - 手机操控总开关不持久化；App 进程被杀后自动关闭；部分 ROM 划掉任务会杀进程，不会自动重启引擎。
 - 自动重启每次手动启动只尝试一次；厂商 ROM 后台策略差异大，WakeLock 不能保证不被杀。
 - 下载不支持断点续传；Blob/Data URL 准备阶段无通知进度/取消。
+- 应用内更新（0.13.3）只覆盖 APK，不包含运行时 rootfs；依赖 GitHub Pages 与 GitHub Releases 可达，无镜像 / 代理 / 增量补丁 / 断点续传 / 测试版通道。每次下载完整 APK（0.13.3 约 173.58 MiB arm64 / 182.80 MiB x86_64），下载前要求 `size*2+32MB` 可用空间；清单与 APK 地址在正式版中必须为 HTTPS 且属于白名单域名。签名必须与当前安装一致且只能升级到更高 versionCode；系统确认和“安装未知应用”授权始终保留，部分 ROM 可能再弹 Play Protect / 风险提示。0.13.2 及更早版本需手动安装 0.13.3 一次。
 - 手机端布局依赖官方 Web UI 自适应；壳层处理键盘/旋转/主题同步/安全区。
 - Android System WebView 版本：CI 的 API 30 AOSP 镜像（无 Play Store 更新）上 DSH 页面渲染为空白，uiautomator 只暴露 WebView 节点（run `53281664164` 诊断）；UI 回归固定使用 API 35 `google_apis` 模拟器。真机需保持 Android System WebView 更新。
 - 联系人必须关键词；短信/通话/日历限制天数条数；定位仅前台单次；通知/相册/共享文件等只读与范围限制见上表。
-- 运行时约 1.2–1.3 GB，首次启动需要约 2 GB 可用空间；0.13.2 release APK 约 173.55 MB（arm64）/ 182.78 MB（x86_64），相比 0.9.4 约减小 13 MB（Node 头文件、文档与 source map 裁剪）。
+- 运行时约 1.2–1.3 GB，首次启动需要约 2 GB 可用空间；0.13.3 release APK 约 173.58 MiB（arm64）/ 182.80 MiB（x86_64），相比 0.9.4 约减小 13 MB（Node 头文件、文档与 source map 裁剪）。
 - 运行时更新包只替换 rootfs；PRoot 原生库仍随 APK；导入版本在“重建运行时”前覆盖内置版本。0.12.0 起只接受 schema 1、匹配 ABI、带有效 `manifest.sig`（ECDSA P-256 / SHA-256，App 内置公钥）且 rootfs SHA-256/大小校验通过的包；0.11.0 及更早的未签名包会被拒绝。0.10.1 起导入前保留旧 rootfs 的 `root/.l2s`；旧版本 0.10.0 不保留，这是会话丢失的根因。
 - 用户数据恢复支持格式 1 的明文 ZIP 与 `.dshenc`；恢复全部或所选范围（SETTINGS_LOGIN 仅 `.credentials.yaml`、`.anonymous-user-id`、`profiles/`；WORKSPACE 仅 `workspace/`）。选择性恢复以当前数据硬链接为底、叠加所选范围后原子切换，未选数据保留；绝对或越界符号链接被拒绝。加密备份口令至少 8 个字符且不保存，忘记口令无法恢复；错误口令、密文篡改或截断会被 GCM 拒绝且不改动当前数据。仅当备份里存在设置文件/工作区文件时才显示对应范围，避免用空范围清空当前数据。旧版 0.10.0 生成且含绝对 `.l2s` 链接的备份仍会被拒绝。
 - 工作区导入不覆盖同名文件，自动追加 `-1`…；导出只处理普通文件/目录并跳过符号链接，无法导出工作区外的链接目标。分享入口固定写入 `workspace/Inbox`，文本为 UTF-8 `.txt`，文件保留显示名并自动重名；分享目标由系统分享菜单或显式 Intent 触发，不执行导入文件。SAF 导出需要目录提供者允许写操作。
@@ -230,12 +235,13 @@ bash runtime/make-pack.sh
 - **Shizuku / ADB**（可选增强）：需用户明确授权并纳入统一审计/确认。
 - **沙盒真机验证**：用户 vivo 真机日志已确认 Landlock 可用且启动模式为 `workspace-write`；继续验证会话内 bash 写工作区成功、写到工作区外 / `/root/.dsh` 被拒，以及文件工具围栏和旧会话权限切换。
 - ~~**手动开启无障碍验证（vivo V2546A / Android 17）**~~（已完成，2026-12-30）：已确认 vivo 会在离开无障碍详情页/应用退到后台时清空侧载应用的无障碍设置，手动授权不可靠；现有自动恢复 + `WRITE_SECURE_SETTINGS` 已在手机与平板验证可用（引擎运行时自动写回）。用户明确不需要独立保活，不再按“改造为独立 keeper”推进；详见 2026-12-30 结论。
-- **运行时独立更新**：0.10.0 已实现导入运行时包（rootfs）和用户数据备份/恢复；可继续做在线下载 / 增量更新（当前仅本地可信包导入）。
+- **运行时独立更新**：0.10.0 已实现导入运行时包（rootfs）和用户数据备份/恢复；可继续做在线下载 / 增量更新（当前仅本地可信包导入）。0.13.3 明确只做 APK 应用内更新，运行时更新不混入同一条自动流程；DSH 新版本目前随新的 DSH Lite APK 发布，或在设置页导入签名运行时 ZIP / 重建。
 - **手机端体验**：更多布局/键盘/旋转细节按真机反馈调整。
 - **体积与启动优化**：0.10.0 已移除 Node 头文件、文档与 source map，解压缓冲 256 KB；继续评估运行时与 WebView 启动优化。
 - **工程**：0.10.0 已清理 lint 到 0 warnings 并加入 6 个仪器测试；后续可继续补 Robolectric、更多覆盖与旧 API 清理。
 - ~~**PRoot 端到端防回归**~~（已完成，0.13.2）：`scripts/prroot-regression-emulator.sh` + `PRoot Regression` workflow 在模拟器上用 App 自带 PRoot 读取 fakelink 完整日志并核对字节，再用真实 DSH 侧栏验证会话列表（CI 在 API 35 google_apis 模拟器运行）。**启动前 PRoot 读取自检**尚未实现，当前依赖 CI 回归与手工验证。
 - ~~**workspace 归属修复体验**~~（已完成，0.13.2）：设置页“修复未分组会话…”已内置规划、预览、备份、原子写、校验与自动重启（`WorkspaceRepair.kt` / `SettingsRepair.kt`）；命令行脚本保留备用。
+- ~~**APK 应用内更新**~~（已完成，0.13.3）：`UpdateManifest` / `UpdateChecker` / `UpdateManager` / `UpdateDownloadService` / `UpdateInstaller` / `UpdateUi`；启动 / 回前台自动检查、设置页手动检查与自动开关、提示、下载校验、权限引导与系统安装确认。清单生成 / 校验脚本与模拟器端到端已补齐；**不包含运行时自动更新**。
 - **PRoot 构建可控化**：考虑缓存/镜像 proot `.deb` 或从源码构建，避免 Termux 下架固定版本导致干净缓存构建 404。
 - **存储清理**：0.13.2 只做只读统计，不提供日志 / 缓存 / `.l2s` 自动清理；孤立 `.l2s` 删除仍不做（判定依赖启发式，风险和收益不匹配）。
 - **项目工作区后续**：当前不写 Workspace 记录、不删除项目、不单独展示项目大小；若 DSH 提供稳定 Workspace API 再考虑一键注册 / 改标题。项目是 `workspace` 子目录，自动包含在现有备份、仅工作区恢复与导出中。
@@ -255,6 +261,7 @@ bash runtime/make-pack.sh
 - 2026-12-30（0.12.1）：WebView 顶层 origin 精确到 `http://127.0.0.1:<enginePort>`；继续使用 `addJavascriptInterface`，它拿不到调用方 frame origin，因此用每个 WebView 会话的 256 位 token 作为跨 frame 防线（`webView.url` 只代表主页面，不能证明调用来源）。token 只在 native 注入的闭包或参数中传递，不放全局；外部 frame 仍可看到 bridge 对象但无法调用。后续若要由 WebView 强制按 origin 暴露接口，应迁移到 `WebViewCompat.addWebMessageListener` + `allowedOriginRules`。
 - 2027-01-02（0.13.0→0.13.1）：PRoot `--link2symlink` 存储必须同时满足“不随可替换 rootfs 丢失”和“位于 guest 可解析的同一 rootfs/bind 内”。0.13.0 曾把 l2s 集中到 `files/userdata/l2s` 并设置 `PROOT_L2S_DIR`，该目录在 rootfs 与所有 bind 之外；PRoot 的 `lstat` 会假装它是普通文件，但 `open` 返回 ENOENT，导致旧会话不可见。0.13.1 撤销集中存储、不再设置 `PROOT_L2S_DIR`，使用 PRoot 默认同目录布局（在 userdata bind 内），并在启动/切换前把旧集中存储中的可见 fakelink 实体化为普通文件。备份对旧外部链接继续展开为普通文件；同根 PRoot l2s 链随备份保留并在恢复后可解析。`SettingsActivity` 不导出、LauncherApps 静态快捷方式以发布者身份启动的安全边界保持不变。
 - 2027-01-02（0.13.2）：未分组会话修复必须“先预览、显式应用、写备份、原子替换、重新解析校验”，并拒绝预览后已变化的 `workspace.json`；只处理未归档、非空、未归属且 cwd 精确匹配默认 Workspace 主目录的会话，不自动迁移归档/空会话。会话日志用 `zstd-jni`（Android AAR 1.5.7-12，host JVM 测试用同版本 plain jar）流式读取，只读 header 与判断第二条非空行；DSH 的 `.jsonl.zstd` 约定首个 Zstandard 帧只包含 header 一行（把多行整体压成一帧会被判为损坏并隐藏会话）。本机 Windows Node 24.22.3 的 `zlib.zstdDecompressSync` 无法解压部分真实 DSH 日志帧（Unknown frame descriptor），而 zstd-jni 与手机端可读；App 因此不依赖 Node 的 zstd 行为。多项目不做新 bind、不放宽 `workspaceRoot`、不写 `workspace.json`：直接使用 `workspace/projects` 子目录，自动进入现有备份与导出；已加入或 registry 不可读时禁止物理改名。存储页只读，不提供清理，也不做 `.l2s` 孤儿删除。PRoot 防回归只在模拟器运行（脚本有 emulator / `adb root` 守卫），用真实 bundled PRoot 读取 fakelink 并用真实 DSH 侧栏会话列表验证；`PRoot Regression` workflow 覆盖 main push；API 30 AOSP 镜像 WebView 渲染空白且 uiautomator 不暴露 DOM，所以 UI 回归使用 API 35 google_apis，`Emulator Smoke` 仍只做 API 30 引擎烟测，release 场景在本地 API 35 验证。fixture 由 Node 的 zstd 以两个帧（header 单独一帧）生成，并已在模拟器中由真实 DSH 接受。
+- 2027-01-02（0.13.3）：应用内更新只做 APK，运行时更新单独保留为后续事项。采用“静态 Pages 清单（不消耗 GitHub API 配额）+ 匿名 HTTPS 下载 + 大小 / SHA-256 + APK 包名 / versionCode / 签名复核 + `PackageInstaller` 系统确认”的最小闭环，不复刻 DSH Go 的多下载源 / 增量补丁 / Shizuku / ADB / root 特权安装。用 `versionCode` 判断新旧、按当前安装 APK 的 ABI（`nativeLibraryDir` 末段，失败回退 `Build.SUPPORTED_ABIS`）选资源，避免只看设备支持列表而选错；隐藏 API `primaryCpuAbi` 不可用。自动检查节流 24 小时、失败重试 4 小时，跳过版本只在更高 versionCode 前不自动提示；手动检查不受节流影响。下载使用独立前台服务而不是扩展现有 WebView `DownloadService`，避免把“用户选择保存位置”的语义和更新私有缓存混在一起；APK 流式写入 `PackageInstaller` 会话，不需要 FileProvider 或新依赖。新版本的提示与流程全部在原生壳层，不改 DSH 官方 Web UI，也不在启动解压/引擎未运行/数据操作中弹更新提示。系统安装确认是硬边界，不静默安装。测试用两个同签名、不同 versionCode 的 debug APK 与本地 HTTP 清单完成端到端；只有 debuggable 构建能覆盖清单地址，release 固定 Pages 清单 + HTTPS 白名单，避免测试入口进入正式包。正式发版按“先 Release 资产，后更新清单”原则；0.13.3 首次引入更新器时旧客户端没有更新器，与 Release 同批发布无下载风险，之后必须遵守资产先行。
 - 从 0.9.2 起 GitHub Release APK 使用 release（不可调试）构建，与 DSH Go 的发布形态一致；签名密钥不变、targetSdk 仍为 28；CI 继续构建 debug APK 作为开发/检查产物。
 - 用户数据独立于运行时，重建运行时不触碰用户数据；首次升级自动迁移。
 - 手机操控默认关闭、总开关不持久化、每次动作原生确认、敏感界面拦截、不可自我操控、审计日志。
@@ -274,3 +281,31 @@ bash runtime/make-pack.sh
 8. **真机安全边界**：所有 ADB 操作显式 `-s <serial>`，connected tests 绝不能让真机与模拟器同时在设备列表；安装、覆盖升级、卸载、清数据必须得到明确同意并先保留可验证备份。本次真机处理包括只读诊断、导出临时备份（手机明文副本已删除）和经用户同意的 workspace 归属修复，没有清数据、卸载或由我们安装新 App。0.10.0 事故和本次都说明：先保全、后操作。
 9. **根因表达要保守**：0.13.0 发布说明曾把“l2s 迁到 userdata”当成已修复根因；实际只验证了 `lstat`/宿主可写。用户反馈回归后，以真机备份、真实 PRoot 读取和 DSH 行为重新确认。发布说明应区分“已验证事实”与“推测/未覆盖路径”，对数据安全类版本尤其要留可回滚/备份。
 10. **后续改进**：在 App 启动前增加 PRoot 读取自检（对真实 fakelink 做 `open`/`read`，而不是只看 `lstat`），失败则不要启动 DSH 并保留旧存储/备份；给 workspace 归属修复加一个设置页显式按钮或一次性、可回退的启动修复；把 PRoot 包来源纳入可控构建。当前修复已由 70 个 JVM 单测、17 个仪器测试以及本次的模拟器/真机手工验证覆盖；真实 PRoot 读 fakelink 的端到端测试仍建议自动化。（0.13.2 已完成设置页修复按钮与真实 PRoot + 真实 DSH 侧栏的模拟器回归；启动前自检与 PRoot 包来源可控化仍未实现。）
+
+## 12. 0.13.3 APK 应用内更新（实现与验证）
+
+### 组件与职责
+
+- `UpdateManifest.kt`：`UpdateManifest.parse` 严格解析清单（schema 1、正整数 versionCode、非空 versionName、releaseNotes / releaseUrl、`assets.arm64-v8a` 与 `assets.x86_64` 必需；每个 APK 名必须是无路径分隔符的安全 `.apk` 文件名，URL 必填，大小在 (0, 512 MB]，SHA-256 为 64 位 hex）；`UpdatePolicy.isAutoCheckDue` 实现成功 24h / 失败重试 4h；`UpdateConfig` 提供正式清单地址、debug 覆盖与 URL 白名单。
+- `UpdateChecker.kt`：`currentVersion`（API 28+ `longVersionCode`）、`currentAbi`（`nativeLibraryDir` 末段 `arm64` / `x86_64`，失败回退 `Build.SUPPORTED_ABIS`）、`evaluate` 纯函数（比较 versionCode、找 ABI 资源、检查 URL 白名单）与 `check`（`HttpURLConnection`，连接 10 秒 / 读取 15 秒，最大 256 KB，所有失败返回 `Failure` 不抛到 UI）。
+- `UpdatePrefs.kt`：`dsh_update` 私有 SharedPreferences：`auto_check`（默认 true）、`last_check_at`、`last_attempt_at`、`skipped_version_code`、已下载路径 / versionCode / versionName / SHA-256、`pending_install_armed`、`pending_permission`；`clearDownloaded` 同时清两个 pending 标志。
+- `UpdateManager.kt`：`checkLock` / `installLock` 两个 `AtomicBoolean`；`maybeAutoCheck` 只在 Activity 可用且 `EngineState.phase == "running"` 时按节流启动；`manualCheck` 立即检查（并显示“检查更新”对话框）；手动失败弹错误 / 重试 / 发布页，自动失败静默；自动检查尊重跳过版本，手动不跳过。`onResume` 处理权限返回：`pendingPermission` 为 true 且已获授权则复用已下载包继续，否则清标志并 Toast；未获授权时不消费。`onWindowFocusGained` 只在没有待授权时消费 `pendingInstallArmed` 的已校验下载，避免关闭“去开启”对话框时的短暂焦点误清权限标志。`startUpdate` 检查当前版本、复用匹配缓存或启动下载服务；`consumeArmedDownload` / `startInstallFromPrefs` / `beginVerifyAndInstallLocked` 在后台线程重新校验 SHA-256、APK 包名 / 版本 / 签名与当前版本；校验失败或已是最新则删包清偏好；无权限则弹引导（保留已下载文件与 downloaded_* 偏好，pendingInstallArmed=false）；有权限则调用 `UpdateInstaller.install`。缓存只接受版本 / SHA 匹配、大小正确、canonical 父目录为 `cacheDir/updates` 的普通文件。
+- `UpdateDownloadService.kt`：独立前台服务（通知渠道 `app_update`，id `0x4450`，通知带“取消下载”）；`State` 为 `IDLE / DOWNLOADING / VERIFYING / COMPLETED / FAILED / CANCELLED`，`active` 与 `state` 为 `@Volatile` 供 UI 轮询；下载到 `cacheDir/updates/<name>.part`，读取时统计 SHA-256、超出预期大小立即失败，完成后 `fd.sync()`、校验实际大小与 SHA-256、`renameTo` 正式文件并清理同目录其它旧文件，写 `UpdatePrefs` 并 arm 待安装；取消 / 失败删除 `.part`，成功 / 失败通知可点回 App；`onDestroy` 停止下载。`start(context, release, asset)` 使用 `startForegroundService`；`cancel` 用 `ACTION_CANCEL`。
+- `UpdateInstaller.kt`：`inspect` 用 `PackageManager.getPackageArchiveInfo`（API 28+ `GET_SIGNING_CERTIFICATES`，失败 / API 26–27 回退 `GET_SIGNATURES`）读取 APK 包名 / versionCode / versionName 与签名集合，与已安装 App 的签名集合比较；`canRequestInstalls` 查 `canRequestPackageInstalls()`；`openInstallPermission` 用 `ACTION_MANAGE_UNKNOWN_APP_SOURCES` + `package:` URI；`install` 创建 `MODE_FULL_INSTALL` 会话，把 APK 流式写入 `base.apk`、`session.fsync`、`session.commit` 并传入指向显式非导出 `UpdateInstallReceiver` 的 `PendingIntent`（API 31+ `FLAG_MUTABLE`，因为系统需填充确认 Intent）。不需要 FileProvider / 新依赖。
+- `UpdateInstallReceiver`（manifest 注册、`exported=false`）：`STATUS_PENDING_USER_ACTION` 时取出 `EXTRA_INTENT` 并 `startActivity` 打开系统安装确认页（不加额外旗标外只补 `NEW_TASK`）；`STATUS_SUCCESS` 删除已下载 APK 并清下载偏好；取消 / 失败清 pending 标志但保留文件供手动重试，不自动再次拉起安装器。
+- `UpdateUi.kt`：原生 `AlertDialog`（`SetTextI18n` 已按项目习惯标注）：`showChecking`、`showAvailableUpdate`（当前 / 新版本、versionCode、说明、立即更新 / 跳过此版本 / 稍后）、`showUpToDate`、`showCheckFailed`（重试 / 打开发布页 / 关闭）、`showDownloadProgress`（200ms 轮询、不确定 / 确定进度、百分比与 `StorageReport.formatBytes`、取消下载）、`showDownloadFailed`、`showPermissionPrompt`（去开启 / 稍后）、`showInstallFailed`。发布页兜底固定为 GitHub Releases latest。
+- `MainActivity.kt`：`dshPageLoaded` 只在 DSH 精确 origin 的 `onPageFinished` 置 true；页面加载后 4 秒、且运行中时 `maybeAutoCheck`；`onResume` 先 `UpdateManager.onResume`，页面已加载且运行中时 1.5 秒后再按节流检查；`onWindowFocusChanged(true)` → `onWindowFocusGained`；`onNewIntent` 也调用 `onWindowFocusGained`（用户点“更新已下载”通知时 Activity 已在顶部不会重新 onResume）；`onResume` 的 `UpdateManager.onResume(this)` 也保留给权限返回等路径。
+- `SettingsActivity.kt`：在“存储占用”与日志按钮之间新增“应用更新”区：说明、“检查更新…”（数据操作忙碌时拒绝并 Toast，否则 `UpdateManager.manualCheck`）、“自动检查更新（每天最多一次）” CheckBox（读 / 写 `UpdatePrefs.autoCheck`）；`onResume` 调 `UpdateManager.onResume(this)`；不改变现有数据操作的互斥逻辑。
+- `AndroidManifest.xml`：`REQUEST_INSTALL_PACKAGES`；`UpdateDownloadService` 与 `UpdateInstallReceiver` 均 `exported=false`。无新增第三方依赖；`UpdateDownloadService` 未复用 WebView 下载服务。
+
+### 时序问题与修复（端到端实测发现）
+
+1. **对话框关闭后焦点异步恢复**：`showDownloadProgress` 在 200ms 轮询看到 `COMPLETED` 后先 `dialog.dismiss()`，紧接着 `activity.hasWindowFocus()` 仍为 false，下载/失败提示被跳过；`pending_install_armed` 却已为 true，活动一直未 pause/resume 就不会再被消费。修复：完成后延迟 300ms 在焦点存在时消费；`onResume` 与 `onWindowFocusChanged(true)`、`onNewIntent` 也会消费 armed 下载；下载失败同样延迟 300ms 在 Activity 可用时弹失败框。重新测试后权限引导在下载完成后立即出现。
+2. **权限提示的焦点瞬断**：点“去开启”时 Permission AlertDialog 关闭、Activity 短暂重获焦点，若此时把 `pendingPermission` 当作“用户已返回”处理会误清标志（实测 prefs 中 `pending_permission` 被清成 false，系统授权页已打开）。修复：新增 `onWindowFocusGained` 只处理 `pendingInstallArmed`，不处理 `pendingPermission`；权限返回只由 `onResume` 处理，并且只有 `canRequestPackageInstalls()` 已为 true 才继续安装，否则清标志并 Toast。重新测试：系统授权页打开期间 `pending_permission=true`，允许后返回自动进入系统安装确认页。
+3. **模拟器实测到的“引擎未启动”注意**：安装/覆盖后直接 `am start MainActivity` 后在很短时间内打开 SettingsActivity，可能看到“状态：未运行”；等 MainActivity 完成启动或点设置页“启动”即可。这是本次测试操作顺序，不是应用内更新引入的回归；E2E 中在启动 MainActivity 并等待引擎 ready 后再做更新检查。
+
+### 0.13.3 本地验证
+
+- JVM 93 个（3 个 Windows 符号链接用例跳过）、仪器 19 个（Android 15 x86_64 模拟器，`ANDROID_SERIAL=emulator-5554`）全部通过；Android Lint 0 errors / 0 warnings。
+- 端到端（本地 API 35 x86_64 模拟器，debug 0.13.3 versionCode 28；临时测试 APK 0.13.4 versionCode 29，192,417,050 字节，sha256 `380b252a...fde85a423`，不进发布）：本地 HTTP 清单服务 + `adb reverse`，仅用私有 `dsh_update_debug.manifest_url` 覆盖清单。完整验证：首次自动检查弹出“发现新版本 0.13.4”→ 立即更新 → 前台服务下载并显示进度（65.5 MB / 184 MB）→ 缓存写入 192,417,050 字节正式文件、`.part` 消失、SHA-256 写入 prefs 且 `pending_install_armed=true` → 下载完成自动弹“需要允许安装应用” → 去开启、系统授权页允许、返回自动继续 → 系统“Do you want to update this app?”（Cancel / Update）→ 确认后 `dumpsys package` 为 versionCode 29 / versionName 0.13.4，缓存目录清空、prefs 只剩检查时间（pending 标志与下载信息均已清）。另验证设置页手动“检查更新…”可显示有更新，使用已有缓存走安装路径；升级后手动检查显示“已是最新版本 / 当前版本 v0.13.4”。release x64 全新安装可正常启动到 DSH UI；因为 Pages 当时尚未发布 `update.json`，自动检查按设计静默失败（`DshUpdate: manifest fetch failed: IOException`），不影响启动。
+- release 构建：`arm64` 182,012,674 字节 / sha256 `6e5d1642ca085e6a9b3301df854d1e9bb3203200fb8bf07888aebe87bea4bbdd`；`x86_64` 191,682,146 字节 / sha256 `f7da6259cb9d088897af34b4f5857d541e7308f67409ccbea2f29629af8de22c`；`aapt2`：versionCode 28 / versionName 0.13.3、targetSdk 28、无 `application-debuggable`；`apksigner`：两包证书 SHA-256 `15756aaf3f5901135972de0f3e0be6a72e328eb1b50bf78508de4a0069194fae`。

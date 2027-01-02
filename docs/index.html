@@ -67,13 +67,14 @@
 <body>
 <header>
   <h1>DSH Lite for Android</h1>
-  <div class="ver">v0.13.2</div>
+  <div class="ver">v0.13.3</div>
   <p class="sub">把 <strong>DeepSeek Harness</strong> 装进 Android 手机和平板：离线自带 Ubuntu + Node + DSH 运行时，界面就是官方 Web UI；另加设备信息/数据读取工具和可选的手机操控（默认关闭，每次动作弹窗确认，敏感界面拦截）。</p>
   <div class="badges">
   <span class="badge">DSH 0.4.0-rc.2</span>
     <span class="badge">Node 24.22.3</span>
     <span class="badge">Android 8+</span>
     <span class="badge">arm64-v8a / x86_64</span>
+    <span class="badge">APK 应用内更新</span>
     <span class="badge">AGPL-3.0</span>
   </div>
   <div>
@@ -99,6 +100,7 @@
   <ul>
     <li><strong>内置运行时，不联网下载</strong>：Ubuntu Base 24.04.5 + Node 24.22.3 + <code>@deepseek-ai/dsh@0.4.0-rc.2</code> + Termux PRoot 5.1.107.107，APK 内置，不需要电脑 / Termux / root。运行时移除了 Node 头文件和 source map 等非运行必需内容，减小 APK 体积和首次解压量。</li>
     <li><strong>官方 Web UI</strong>：<code>dsh --profile web</code> 只监听 <code>127.0.0.1</code>，系统 WebView 加载官方界面，会话 / 模型设置 / 登录 / 流式输出都是官方的。</li>
+    <li><strong>应用内更新（0.13.3，仅 APK）</strong>：启动后 DSH 页面加载完成且引擎运行时自动检查新版本（回到前台也检查；成功检查后 24 小时内不重复，失败后 4 小时再试），设置页可手动检查并开关自动检查。发现新版本弹原生提示（立即更新 / 跳过此版本 / 稍后）；更新包在独立前台服务中下载到 App 私有缓存，显示进度、可取消，校验大小与 SHA-256；安装前再核对包名、versionCode 与签名，然后由系统 <code>PackageInstaller</code> 弹窗确认。首次需要允许“安装未知应用”，授权返回后自动继续。<strong>不会自动安装，不包含运行时自动更新</strong>；0.13.2 及更早版本需手动安装 0.13.3 一次。更新清单 <code>update.json</code> 位于本页同一站点。</li>
     <li><strong>运行时与用户数据分离</strong>：运行时在 <code>files/runtime/rootfs</code>；DSH 数据在 <code>files/userdata/dsh</code>（绑定 <code>/root/.dsh</code>）与 <code>files/userdata/workspace</code>（绑定 <code>/root/workspace</code>）。升级自动迁移旧数据；重建 / 升级运行时采用完整解压后原子切换，失败可回滚。0.13.1 起不设置 <code>PROOT_L2S_DIR</code>：PRoot 默认把 l2s 链放在用户文件同目录（userdata 的同一 bind 挂载内），运行时替换不再影响会话；启动和切换前会把 0.13.0 集中 <code>files/userdata/l2s</code> 与旧 <code>rootfs/root/.l2s</code> 中的 fakelink 实体化为普通文件。</li>
     <li><strong>WebView 文件上传 / 下载</strong>：上传走系统文件选择器（支持 accept 类型与多选）；下载弹出系统“另存为”，支持 HTTP(S)（带 Cookie / Content-Disposition）、Blob、Data URL 与 content URI，无需存储权限。</li>
     <li><strong>用户数据备份 / 恢复（0.12.0 预览 + 选择性恢复）</strong>：支持口令加密 <code>.dshenc</code>（PBKDF2-HMAC-SHA256 20 万次 + AES-256-GCM）与旧版明文 ZIP。恢复前显示创建时间、App 版本、文件/目录数、登录设置文件数、工作区文件数、会话文件数，再选择全部恢复、仅登录与设置或仅工作区；未选数据保持不变。错误口令、篡改或截断不改动当前数据；口令不保存，忘记无法恢复。</li>
@@ -135,7 +137,7 @@
   </ul>
 
   <div class="note">
-    <strong>0.10.0 数据事故与 0.13.1 回归修复</strong>：0.10.0 重建 / 导入运行时替换 rootfs 时，删除了 PRoot <code>--link2symlink</code> 的实际文件存储 <code>root/.l2s</code>；DSH 在 userdata 中保存的会话日志与部分附件是指向它的符号链接，于是变成断链、会话消失。0.10.1 在切换前复制旧 <code>.l2s</code> 到新 rootfs 的同一路径，且 ZIP 备份会展开有效的外部符号链接目标。0.13.0 曾把 l2s 集中到 <code>files/userdata/l2s</code>，但该目录在 bind 挂载之外，PRoot 对 fakelink 的 <code>lstat</code> 成功而 <code>open</code> 失败，导致旧会话再次不可见；0.13.1 已改为 PRoot 默认的同目录布局，使会话与 l2s 链一起留在 userdata 内。0.10.0 已经删除的字节无法由升级恢复，残留投影缓存可能保留标题与轮次摘要。v0.10.0 Release 已标记为 Pre-release，请直接使用 v0.13.2。
+    <strong>0.10.0 数据事故与 0.13.1 回归修复</strong>：0.10.0 重建 / 导入运行时替换 rootfs 时，删除了 PRoot <code>--link2symlink</code> 的实际文件存储 <code>root/.l2s</code>；DSH 在 userdata 中保存的会话日志与部分附件是指向它的符号链接，于是变成断链、会话消失。0.10.1 在切换前复制旧 <code>.l2s</code> 到新 rootfs 的同一路径，且 ZIP 备份会展开有效的外部符号链接目标。0.13.0 曾把 l2s 集中到 <code>files/userdata/l2s</code>，但该目录在 bind 挂载之外，PRoot 对 fakelink 的 <code>lstat</code> 成功而 <code>open</code> 失败，导致旧会话再次不可见；0.13.1 已改为 PRoot 默认的同目录布局，使会话与 l2s 链一起留在 userdata 内。0.10.0 已经删除的字节无法由升级恢复，残留投影缓存可能保留标题与轮次摘要。v0.10.0 Release 已标记为 Pre-release，请直接使用 v0.13.3。
   </div>
 
   <h2>技术架构</h2>
@@ -156,14 +158,14 @@
   <h2>安装</h2>
   <ul>
     <li>到 <a href="https://github.com/MaizioO123/dsh-lite-android/releases">Releases</a> 下载：手机 / 平板选 <code>arm64</code>，x86_64 模拟器选 <code>x86_64</code>。</li>
-    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.13.2-arm64.apk</code>。</li>
+    <li>允许“未知来源”安装，或 <code>adb install -r -t DSH-Lite-0.13.3-arm64.apk</code>。</li>
     <li>首次启动等待解压（模拟器约 74 秒，约 1.3 GB，需约 2 GB 可用空间），进入官方 UI 后点 Add API Key 或 Sign in。</li>
   </ul>
 
   <div class="note">
     <strong>使用注意</strong>：核心功能已在 arm64 真机验证（登录、对话、基础系统信息读取、暗色模式）。
     <strong>沙盒隔离按设备能力自动启用</strong>：Android 16+（内核启用 Landlock 且系统 seccomp 放行）默认 <code>workspace-write</code>；旧系统自动回退为 <code>danger-full-access</code>，审批策略保持 ask（新会话生效）。
-    0.13.2 在 0.13.1 基础上新增未分组会话修复、项目工作区与只读存储占用；JVM 单测 85 个、仪器测试 17 个（Android 15 x86_64 模拟器）、Android Lint 0 issues。PRoot 回归在全新安装的 release x64 上通过：真实 PRoot 读取同目录 fakelink 日志与 fixture 逐字节一致，重启后真实 DSH 侧栏会话列表增加。
+    0.13.3 新增 APK 应用内更新：自动 / 手动检查、原生提示、前台服务下载与 SHA-256 校验、包名 / 版本 / 签名复核、权限引导与系统安装确认（不自动安装，不含运行时更新）。JVM 单测 93 个、仪器测试 19 个（Android 15 x86_64 模拟器）、Android Lint 0 issues；本地模拟器端到端已验证 0.13.3 → 0.13.4 的完整下载、授权与系统确认安装。0.13.2 的未分组会话修复、项目工作区、只读存储占用与 PRoot 回归继续保留。
     仍为自用项目，更多限制见 GitHub README。
   </div>
 

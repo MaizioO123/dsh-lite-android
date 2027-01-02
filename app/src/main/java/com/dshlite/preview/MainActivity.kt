@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var loadedUrl: String? = null
     private var extracting = false
+    @Volatile private var dshPageLoaded = false
     private var startupDark = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     @Volatile private var pendingDownload: PendingDownload? = null
@@ -139,10 +140,16 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 if (WebViewSecurity.isDshUiUrl(url, EngineState.port)) {
+                    dshPageLoaded = true
                     val script = """
                         (function(bridgeToken){ $monitorScript })(${JSONObject.quote(bridgeToken)});
                     """.trimIndent()
                     view.evaluateJavascript(script, null)
+                    handler.postDelayed({
+                        if (!isFinishing && !isDestroyed && EngineState.phase == "running") {
+                            UpdateManager.maybeAutoCheck(this@MainActivity)
+                        }
+                    }, 4000)
                 }
             }
 
@@ -801,6 +808,28 @@ class MainActivity : Activity() {
             handler.post(poll)
         }
         refreshUi()
+        UpdateManager.onResume(this)
+        if (dshPageLoaded && EngineState.phase == "running") {
+            handler.postDelayed({
+                if (!isFinishing && !isDestroyed && EngineState.phase == "running") {
+                    UpdateManager.maybeAutoCheck(this@MainActivity)
+                }
+            }, 1500)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Focus comes back after a dialog closes or the user returns from the
+        // system installer/permission page. Continue a verified, pending
+        // update here as well as from onResume.
+        if (hasFocus) UpdateManager.onWindowFocusGained(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        UpdateManager.onWindowFocusGained(this)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

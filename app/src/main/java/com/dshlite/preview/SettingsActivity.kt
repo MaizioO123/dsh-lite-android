@@ -27,6 +27,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -271,6 +272,46 @@ class SettingsActivity : Activity() {
         }
         column.addView(storageButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        val updateTitle = TextView(this).apply {
+            text = "应用更新"
+            textSize = 18f
+            setTextColor(fg)
+            setPadding(0, dp(22), 0, 0)
+        }
+        column.addView(updateTitle)
+        val updateNote = TextView(this).apply {
+            text = "更新检查读取 GitHub Pages 上的更新清单，安装包从 GitHub Releases 下载。" +
+                "下载后会校验大小、SHA-256、包名、版本与签名，再打开系统安装确认窗口；不会自动安装，也不包含运行时自动更新。"
+            textSize = 12f
+            setTextColor(sub)
+            setLineSpacing(0f, 1.25f)
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        column.addView(updateNote)
+        val updateButton = Button(this).apply {
+            text = "检查更新…"
+            setOnClickListener {
+                if (isDataBusy()) {
+                    Toast.makeText(this@SettingsActivity, "当前有其它数据操作在进行，请稍后再试", Toast.LENGTH_SHORT).show()
+                } else {
+                    UpdateManager.manualCheck(this@SettingsActivity)
+                }
+            }
+        }
+        column.addView(updateButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val autoUpdateCheck = CheckBox(this).apply {
+            text = "自动检查更新（每天最多一次）"
+            textSize = 13f
+            setTextColor(fg)
+            isChecked = UpdatePrefs.autoCheck(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                UpdatePrefs.setAutoCheck(this@SettingsActivity, checked)
+            }
+        }
+        column.addView(autoUpdateCheck, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val logButton = Button(this).apply {
             text = "查看 / 复制 / 分享日志"
@@ -1103,6 +1144,7 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         versionText.text = readRuntimeInfo()
+        UpdateManager.onResume(this)
         AccessibilityKeeper.checkInBackground(this)
         handler.removeCallbacks(refreshRunnable)
         handler.post(refreshRunnable)

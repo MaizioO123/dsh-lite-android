@@ -10,7 +10,9 @@
 
 在线页面（截图 + 简介）：<https://maizioo123.github.io/dsh-lite-android/>　·　下载：[Releases](https://github.com/MaizioO123/dsh-lite-android/releases)
 
-> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.13.2**。
+> 非官方社区项目，与 DeepSeek 公司无关。当前版本 **v0.13.3**。
+>
+> **2027-01-02 更新（v0.13.3）**：新增 **APK 应用内更新**：DSH 页面加载完成且引擎运行后自动检查（回到前台也会检查；成功检查后 24 小时内不重复，失败后 4 小时再试），设置页可手动检查与关闭自动检查。发现新版本后可选择“立即更新 / 跳过此版本 / 稍后”；更新包在独立前台服务中下载到 App 私有缓存，显示进度、可取消，校验大小与 SHA-256；安装前再次核对 SHA-256、包名、versionCode 与签名，再交给系统 `PackageInstaller` 确认。首次没有“安装未知应用”权限时引导去系统设置授权，返回后继续。**不会自动安装，不包含运行时自动更新**；0.13.2 及更早版本的用户仍需手动安装 0.13.3 一次。
 >
 > **2027-01-02 更新（v0.13.2）**：设置页新增“修复未分组会话…”：先停止引擎并预览，把 0.13.1 恢复后可读但仍留在“未分组”的会话按 header 的 cwd 挂回匹配的 Workspace，写前留 `workspace.json.bak-<时间戳>`、原子替换并校验，完成后自动重启；不碰会话日志、标题和归档状态。新增“项目工作区…”（`files/userdata/workspace/projects/<名称>` 即 `/root/workspace/projects/<名称>`，不新增 bind，沿用现有工作区、沙箱、备份和导出；已加入 DSH Workspace 的项目只允许在官方 UI 改标题）与只读“存储占用”页。CI 新增 `PRoot Regression` workflow：真实 PRoot 读取同目录 fakelink 并核对字节，再重启真实 DSH 验证侧栏会话列表增加。
 >
@@ -37,6 +39,7 @@
 - **内置运行时**：Ubuntu Base 24.04.5 + Node 24.22.3 + `@deepseek-ai/dsh@0.4.0-rc.2` + Termux PRoot 5.1.107.107，随 APK 分发，首次启动在 App 私有目录解压，运行时不需要电脑、Termux 或 root。运行时去掉 Node 头文件与 source map 等非运行必需内容，减小安装包和首次解压量。
 - **官方 Web UI**：`dsh --profile web` 只监听 `127.0.0.1`，系统 WebView 全屏加载官方界面；会话、模型设置、登录、流式输出都走官方实现。
 - **运行时与用户数据分离**：运行时只读地放在 `files/runtime/rootfs`；DSH 用户数据在 `files/userdata/dsh`（绑定到 `/root/.dsh`，含配置、凭据、会话）与 `files/userdata/workspace`（绑定到 `/root/workspace`）。升级时会自动把旧版位于 rootfs 内的数据迁移出来；重建 / 升级运行时只替换运行时目录，不动用户数据。运行时切换采用“完整解压 → rename 原子切换”，失败或中断可回滚 / 恢复。**0.13.1 起不设置 `PROOT_L2S_DIR`：PRoot 默认把 l2s 中间/最终文件放在可见文件同目录，DSH 会话/附件与其 l2s 文件都在 userdata 的同一 bind 挂载内，不再依赖 rootfs，重建运行时不会破坏这些链接。启动和运行时切换前会把旧 `rootfs/root/.l2s` 与 0.13.0 的集中 `files/userdata/l2s` 中的 fakelink 实体化为普通文件并删除旧目录。** 0.10.1 的“切换前复制 `.l2s`”补偿逻辑已被取代。
+- **应用内更新（0.13.3，仅 APK）**：自动检查在 DSH 页面加载完成且引擎运行 4 秒后触发，回到前台时也会按节流检查；设置页“应用更新”区显示当前版本说明，提供“检查更新…”和“自动检查更新（每天最多一次）”开关（默认开启，关闭只影响自动检查）。检查读取 GitHub Pages 的静态清单 `update.json`（比较 `versionCode`，按当前安装 APK 的 ABI 选择 `arm64-v8a` 或 `x86_64` 资源），不调用 GitHub API，也不携带账号、会话或设备标识。发现新版本后弹原生对话框，可“立即更新 / 跳过此版本 / 稍后”；跳过只在出现更高 `versionCode` 前不再自动提示，手动检查仍会提示。下载由独立前台服务完成，写入 `cacheDir/updates/` 的 `.part` 文件，显示通知与对话框进度、可取消，校验预期大小与 SHA-256；取消或下载失败会删除未完成的 `.part`。安装前在后台重新计算 SHA-256，并用 `PackageManager` 解析 APK，核对包名、versionCode 与签名证书。校验通过后通过 `PackageInstaller` 会话打开系统安装确认窗口（`REQUEST_INSTALL_PACKAGES` 特殊访问；首次用“去开启”跳到系统授权页，返回后继续），**始终保留系统弹窗确认，不会静默安装**。已下载但尚未安装（权限授权稍后、系统安装取消或失败）时保留安装包，不自动重试安装；安装成功后删除缓存并清理待安装状态。**不含运行时更新**：DSH 运行时仍由当前 APK 内置，或通过设置页“导入运行时更新（ZIP） / 重建运行时”更新。
 - **用户数据备份 / 恢复（0.12.0 预览与选择性恢复）**：设置页可导出推荐的口令加密 `.dshenc` 或明文 ZIP，并从任一格式恢复；加密使用 PBKDF2-HMAC-SHA256（20 万次）+ AES-256-GCM，口令不保存，错误口令/篡改/截断不改动当前数据。恢复前先显示创建时间、App 版本、文件/目录数、登录设置文件数、工作区文件数、会话文件数；可选择**全部恢复 / 仅恢复登录与设置 / 仅恢复工作区**，未选数据保持不变。仅登录与设置替换 `.credentials.yaml`、`.anonymous-user-id` 与 `profiles/`；仅工作区只替换 `workspace/`。旧版明文 ZIP 仍兼容；外部符号链接目标会展开，`.l2s` 跨运行时保留修复继续有效。加密备份忘记口令无法找回。
 - **工作区文件导入 / 导出（0.12.0）**：设置页“导入文件到工作区（SAF）”支持多文件，同名自动追加 `-1`、`-2` 不覆盖；“导出工作区文件（SAF）”写入所选目录下新建的 `dsh-lite-workspace-<时间戳>` 文件夹，跳过符号链接，不导出工作区之外的内容。
 - **未分组会话修复（0.13.2）**：设置页“修复未分组会话…”先停止引擎，扫描 `sessions/` 并只读解析会话头（zstd 日志用打包的 zstd-jni 流式读取，不解压整份日志），只考虑“未归档、非空、不属于任何 Workspace、且 header cwd 等于某个 Workspace 默认环境主目录”的会话，按 `workspaceIds` 顺序挂回第一个匹配项。预览会列出将挂回的会话与各跳过原因计数；应用前若 `workspace.json` 已变化会拒绝写入。写入只改会话归属与 `updatedAt`，保留同目录 `.bak-<时间戳>` 备份，原子替换并重新解析校验；失败会恢复原文件。
@@ -107,6 +110,8 @@
 - **运行时更新包限制**：只替换 rootfs（Node / DSH / Ubuntu），不含 PRoot 原生库；**0.12.0 起必须带有效的 `manifest.sig`（ECDSA P-256 / SHA-256，公钥内置 App）**，再校验 ABI、rootfs SHA-256、大小与条目。0.11.0 及更早的未签名运行时包会被拒绝，请使用 0.12.0 或更高 Release 附带的签名包。导入的运行时不会随 APK 升级被自动替换，直到在设置页点击“重建运行时”。0.13.1 起 l2s 与用户文件同在 userdata 的原文件目录中，运行时替换不影响它。
 - **用户数据恢复限制**：支持格式 1 的明文 ZIP / `.dshenc`；恢复只涉及 dsh/ 与 workspace/，路径穿越、未知文件和超出恢复目录的符号链接会被拒绝。恢复前显示预览，可选择全部、仅登录与设置、仅工作区；仅登录与设置替换 `.credentials.yaml`、`.anonymous-user-id` 和 `profiles/`，仅工作区替换 `workspace/`。加密备份口令至少 8 个字符且不保存，忘记口令无法恢复；错误口令或篡改不会改动当前数据，可用正确口令重试。有效的外部符号链接会在导出时展开为实际内容，恢复后不依赖运行时；同根内的 PRoot 默认 l2s 链（用户链接、中间链接和最终文件）会随备份保留并在恢复后仍可解析；失效外部链接会报告并跳过。明文 ZIP 可能泄露 API Key / 会话，请优先使用加密备份。
 - **无障碍诊断始终可用（0.9.3）**：设置页新增固定按钮“无障碍诊断（始终可用）”，即使“屏幕读取（无障碍）”当前未开启也能打开诊断并复制；诊断新增 `AccessibilityManager` 已启用服务 ID，并为受限设置状态增加多种读取方式的回退与失败原因。无障碍日志的 connected / interrupted / unbound / destroyed 事件增加进程 pid、系统 `accessibility_enabled`、原始 `enabled_accessibility_services` 与 `AccessibilityManager` 服务 ID，便于区分“系统移除设置”“同时段 unbound/重绑”和“进程被杀后新进程无法绑定”。
+- **0.13.3 验证（2027-01-02）**：JVM 单测 93 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例跳过，Linux CI 运行）；仪器测试 19 个（本地 Android 15 x86_64 模拟器，`ANDROID_SERIAL=emulator-5554`，0 失败 0 跳过）；Android Lint 0 errors / 0 warnings。本地 API 35 x86_64 模拟器端到端：debug 0.13.3（versionCode 28）指向本地清单，DSH 页面加载后自动弹出“发现新版本 0.13.4（versionCode 29）”；点“立即更新”后前台服务下载 192,417,050 字节 APK 并校验 SHA-256，首次无“安装未知应用”权限时弹出引导，允许后返回自动继续，进入系统“Do you want to update this app?”确认页；确认后实测升级到 versionCode 29 / 0.13.4，缓存安装包与下载偏好被清理。另验证设置页手动“检查更新…”、更新后“已是最新版本”提示；release x64 全新安装可正常加载 DSH UI。release 构建：arm64 182,012,674 字节（sha256 `6e5d1642ca085e6a9b3301df854d1e9bb3203200fb8bf07888aebe87bea4bbdd`）、x86_64 191,682,146 字节（sha256 `f7da6259cb9d088897af34b4f5857d541e7308f67409ccbea2f29629af8de22c`）；versionCode 28 / 0.13.3、targetSdk 28、非 debuggable，两个 APK 证书 SHA-256 均为 `15756aaf3f5901135972de0f3e0be6a72e328eb1b50bf78508de4a0069194fae`。
+- **0.13.3 功能限制**：应用内更新仅支持 arm64-v8a 与 x86_64，依赖 GitHub Pages 与 GitHub Releases 可达，未内置镜像 / 代理、断点续传、增量补丁或测试版通道；每次下载完整 APK，下载前要求可用空间至少为 `size*2+32MB`。更新包签名必须与当前安装一致，且只能升级到更高 `versionCode`；系统安装确认与“安装未知应用”授权不可绕过，不静默安装，部分 ROM 可能再弹 Play Protect 或厂商风险提示。0.13.2 及更早版本没有更新器，需要最后一次手动安装；本功能不更新运行时，也不修改 DSH 会话或工作区数据。
 - **发布构建**：从 0.9.2 起 GitHub Release 的 APK 是 release 构建（`android:debuggable=false`），与 DSH Go 一致；此前 0.8.x–0.9.1 发布的是 debug 构建。CI 仍构建 debug APK 作为开发产物。
 - **0.13.1 验证（2027-01-02）**：JVM 70 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例按宿主能力跳过；Linux CI 运行）、仪器测试 17 个（模拟器，0 失败 0 跳过）、Android Lint `No issues found`。模拟器真实 0.13.0 → 0.13.1 覆盖升级（`adb install -r`，未卸载）：0.13.0 侧栏只见普通文件会话，集中 l2s fakelink 会话缺失；升级后 `extract.log` 记录 `l2s materialized for PRoot: links=4 storesRemoved=2 skipped=0 remaining=0`，会话文件变成普通文件，运行中的 PRoot 环境没有 `PROOT_L2S_DIR`，侧栏“未分组”恢复两个旧会话。另验证：同目录 fakelink 重启后仍列出；删除 `.complete` 强制重解压运行时后同目录 l2s 链与会话仍在；release x64 全新安装并启动到 DshService 前台 + 3080 监听 38.2 秒（手动轮询，不含 `emulator-smoke.sh` 的 20 秒预等待）。PRoot 5.1.107.107 的两个 ABI 运行时由原 ECDSA 密钥重签，`openssl` 对两包验证 `Verified OK`，公钥 SPKI 指纹不变。构建产物 `versionCode 26 / versionName 0.13.1`，APK 证书 SHA-256 与 0.13.0 相同。CI：Build APK run `53248578236` 成功（version-check / unit-test / lint / build；runtime 缓存未命中，两个 ABI 运行时从零重建成功）；Pages run `53248577022` 成功。Release v0.13.1 已发布（5 资产）；Release 自动触发的 Emulator Smoke run `53250027796` 在 2 分 35 秒通过。
 - **0.13.2 验证（2027-01-02）**：JVM 单测 85 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例跳过，Linux CI 运行）；仪器测试 17 个（本地 Android 15 x86_64 模拟器，`ANDROID_SERIAL=emulator-5554`，0 失败 0 跳过）；Android Lint `No issues found`。模拟器真实 UI：修复按钮预览显示将挂回 2 个会话，跳过已归档 / 已归属 / 空会话各 1 个，应用并重启后侧栏两个会话回到 `workspace` 组；项目页新建 / 导入 / 重命名、已注册保护，官方侧栏出现 Test Project，新会话 header `cwd=/root/workspace/projects/test-renamed`；只读存储页显示各项统计与跳过计数。release x64 全新安装到引擎 ready 约 45 秒；PRoot 回归在全新 release 与 CI 中均通过（真实 PRoot 读取 fixture 字节一致，真实 DSH 侧栏会话标记 0→2）。构建产物 `versionCode 27 / versionName 0.13.2`，APK 证书 SHA-256 不变。CI：Build APK run `53282840629` 成功（version-check / unit-test / lint / build；runtime 缓存命中）；Pages run `53282839029` 成功；PRoot Regression run `53282840544` 成功（约 4 分 55 秒，API 35 `google_apis` x86_64；API 30 AOSP 镜像 WebView 渲染空白且 uiautomator 不暴露 DOM，诊断 run `53281664164`）；Release `v0.13.2` 已发布（Latest，非 Pre-release，5 资产）；Release 自动触发的 Emulator Smoke run `53283648894` 在 2 分 11 秒通过。
@@ -116,7 +121,7 @@
 - **WebView bridge 残余风险（0.12.1）**：继续使用 `addJavascriptInterface`，因此对象仍对所有 frame 可见；token 使外部 / 跨源 frame 无法调用，但没有迁移到 `WebViewCompat.addWebMessageListener`。同源 XSS 或本地 DSH UI 被攻陷不在 token 防护范围内。第三方 Cookie 与 mixed content 设置未改。
 - **0.12.0 验证**：JVM 63 个、仪器测试 13 个全部通过，Android Lint 0 issues。模拟器真实 UI 验证工作区导入落盘、导出到 SAF 新建目录（含 Inbox 子目录）、系统分享文本进入 Inbox、加密备份解密后的预览与恢复范围单选、仅登录与设置恢复后工作区保持不变；另验证分享文件、未签名运行时包拒绝与选择性恢复自动化测试。0.11.0 的加密备份 / 日志轮转、0.10.1 的 `.l2s` 修复继续保留。构建产物 `versionCode 23 / versionName 0.12.0`。
 - 运行时在 `filesDir/runtime/rootfs`，用户数据在 `filesDir/userdata`；卸载 App 会全部丢失。
-- 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；0.13.2 release APK 为 173.55 MB（arm64）/ 182.78 MB（x86_64），相比 0.9.4 减小约 13 MB。
+- 首次解压约 1.2–1.3 GB，需要约 2 GB 可用空间；0.13.3 release APK 为 173.58 MiB（arm64）/ 182.80 MiB（x86_64），相比 0.9.4 减小约 13 MB。
 
 ## 旧会话在“未分组”时移回 workspace
 
@@ -164,10 +169,21 @@ DSH 0.4.0-rc.2 的官方 UI 不支持把已有会话移到另一个 workspace（
 ## 安装
 
 1. 到 [Releases](https://github.com/MaizioO123/dsh-lite-android/releases) 下载对应 APK：手机 / 平板选 `arm64`，x86_64 模拟器选 `x86_64`。
-2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.13.2-arm64.apk`。
+2. 允许“未知来源”安装，或 `adb install -r -t DSH-Lite-0.13.3-arm64.apk`。
 3. 首次启动等待解压（模拟器上约 74 秒），随后进入官方 DSH UI；点 **Add API Key** 或 **Sign in**。
 
 系统要求：Android 8.0+（minSdk 26）。targetSdk 28 是刻意选择，为了让 App 私有目录里的自带二进制可以执行；这个包不面向 Google Play。
+
+## 应用内更新
+
+0.13.3 起，已安装 0.13.3 或更高版本后可以直接在 App 内更新 APK；0.13.2 及更早版本还没有更新器，需先手动安装一次 0.13.3。
+
+- **检查时机**：DSH 页面加载完成且引擎运行时自动检查；回到前台也会检查。成功检查后 24 小时内不重复，失败后 4 小时再试；跳过的版本在出现更高 `versionCode` 前不再自动提示。设置页“应用更新（检查更新…）”手动检查不受节流限制；自动检查开关默认开启，关闭后仍可手动检查。
+- **更新清单**：`docs/update.json` 随 GitHub Pages 发布（<https://maizioo123.github.io/dsh-lite-android/update.json>），包含 `schema`、`versionCode`、`versionName`、`releaseNotes`、`releaseUrl` 与两个 ABI 的 `name`、`url`、`size`、`sha256`。只发匿名 GET；正式版固定使用 HTTPS Pages 清单，APK 只允许 `github.com/MaizioO123/dsh-lite-android/releases/download/` 或 `maizioo123.github.io/dsh-lite-android/` 下的 HTTPS 地址。检查与下载的 URL 白名单在 `UpdateManifest.kt`。
+- **下载与安装**：独立前台服务 `UpdateDownloadService` 下载（通知进度、取消、空间检查 `size*2+32MB`），完成后写 `UpdatePrefs` 并由 `UpdateManager` 再次校验 SHA-256、APK 包名、versionCode 与签名。通过后启动 `PackageInstaller` 会话，由系统弹确认框；应用声明 `REQUEST_INSTALL_PACKAGES`，没有权限时用 `ACTION_MANAGE_UNKNOWN_APP_SOURCES` 引导并保存待继续状态。不用 FileProvider，不新增第三方依赖。安装结果由 `UpdateInstallReceiver` 接收：成功删除缓存；取消或失败保留 APK 供手动重试。
+- **边界**：只做 APK 更新，不含运行时 rootfs 自动更新；不静默安装；不下载清单之外的地址；不跟随更新流程修改 DSH 官方 Web UI。首次安装/更新到本版后，后续版本即可使用应用内更新。
+- **发版顺序**：常规版本先上传两个 APK 与运行时包到 GitHub Release，确认资产可下载，再推送包含新 `docs/update.json` 的 Pages 部署，避免客户端看到新版本但下载 404。0.13.3 是首次引入更新器，清单与 Release 同批发布；旧版客户端没有更新器，不会触发下载。用 `scripts/update_manifest.py` 生成清单（自动读取 Gradle 版本并从 APK 计算大小与 SHA-256），`scripts/check_version.py` 会校验清单中的版本、文件名、URL、大小与哈希格式。
+- **调试**：仅 debuggable 构建可用私有 SharedPreferences `dsh_update_debug` 的 `manifest_url` 覆盖清单地址，并允许 `127.0.0.1 / localhost / 10.0.2.2` 的 http(s) 更新源用于模拟器端到端；release 构建忽略该覆盖。正式清单地址为 `https://maizioo123.github.io/dsh-lite-android/update.json`。
 
 ## 技术架构
 
@@ -216,9 +232,9 @@ ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedX64DebugAndroidTest --stack
 bash scripts/emulator-smoke.sh app/build/outputs/apk/x64/release/app-x64-release.apk
 ```
 
-- JVM 单测 69 个（无需模拟器），覆盖文件名 / SAF 路径校验、敏感规则、主题解析、组件 ID、Landlock 探测、无障碍恢复、l2s 持久化迁移、备份加密、日志轮转、签名验签、生产 arm64 签名 fixture 与设置页导出状态。仪器测试 16 个，覆盖操控策略、数据备份 / 选择性恢复、l2s 迁移与不可读 bind 占位目录、工作区导入 / 分享和运行时包签名 / 未签名拒绝。
+- JVM 单测 93 个（本机 Windows 有 3 个需要宿主符号链接的 `L2sStoreTest` 用例按宿主能力跳过，Linux CI 运行），覆盖文件名 / SAF 路径校验、敏感规则、主题解析、组件 ID、Landlock 探测、无障碍恢复、l2s 持久化迁移、备份加密、日志轮转、签名验签、生产 arm64 签名 fixture、设置页导出状态，以及更新清单解析 / 版本与 ABI 选择 / 节流 / URL 白名单 / 偏好设置（0.13.3）。仪器测试 19 个，覆盖操控策略、数据备份 / 选择性恢复、l2s 迁移与不可读 bind 占位目录、工作区导入 / 分享、运行时包签名 / 未签名拒绝，以及更新包解析 / 签名比对（0.13.3）。
 - Lint 已设置 `abortOnError = true`；`ExpiredTargetSdkVersion` 因 targetSdk 28 是有意选择而禁用，其余错误必须修复。当前为 `No issues found`（0 errors / 0 warnings）。
-- `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致。
+- `scripts/check_version.py` 校验 `app/build.gradle.kts` 的 `versionName` / `versionCode` 与 README、GitHub Pages、CHANGELOG、安装包文件名一致，并校验 `docs/update.json` 的 schema、版本、ABI 文件名、GitHub Release URL、大小与 SHA-256 格式。
 
 ### 本地
 
@@ -241,9 +257,13 @@ bash runtime/make-pack.sh
 
 本地 Android 15 x86_64 硬件加速模拟器上，卸载后全新安装 release x64，到脚本确认 DshService 前台、3080 端口监听：0.13.0 实测 73.0 秒，0.12.1 为 91.4 秒，0.12.0 为 71.2 秒（均包含安装和首次运行时解压，存在模拟器启动波动）。
 
-发布时将 APK 与已签名运行时包放进同一目录后生成校验和：
+发布时将 APK 与已签名运行时包放进同一目录（APK 文件名必须是 `DSH-Lite-<version>-<arm64|x86_64>.apk`），先用真实 APK 生成更新清单，再生成校验和：
 
 ```bash
+python3 scripts/update_manifest.py \
+  --arm64 DSH-Lite-0.13.3-arm64.apk --x86_64 DSH-Lite-0.13.3-x86_64.apk \
+  --notes-file /path/to/update-notes.txt
+python3 scripts/check_version.py
 python3 scripts/release_checksums.py <asset-dir>
 cd <asset-dir> && sha256sum -c SHA256SUMS
 ```
@@ -267,7 +287,9 @@ runtime/                     运行时构建脚本与 DNS 预加载
   install-assets.sh          把 runtime-out 复制到 app/src/<flavor>
   make-pack.sh               生成可导入的运行时更新包（ZIP）
 docs/                        GitHub Pages 宣传页与截图
-scripts/check_version.py      发版前版本号一致性检查
+scripts/check_version.py      发版前版本号与 update.json 一致性检查
+scripts/update_manifest.py    从两个正式 APK 生成 docs/update.json（大小 / SHA-256）
+docs/update.json              应用内更新清单（随 Pages 发布）
 .github/workflows/            CI（构建、运行时缓存、PRoot Regression）与 release 触发的 Emulator Smoke
 ```
 
